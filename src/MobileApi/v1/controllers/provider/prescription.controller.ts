@@ -6,6 +6,7 @@ import { pushNotificationService } from "../../../../services/Notifications/push
 import { AppDataSource } from "../../../../config/database.js";
 import { User } from "../../../../models/Account/user.model.js";
 import { ApiResponse } from "../../../../utils/response.utils.js";
+import { resolveRequestIdentity } from "../../../../middlewares/request-identity.js";
 import { prescriptionPdfService } from "../../../../services/Prescriptions/prescription-pdf.service.js";
 import { blobService } from "../../../../services/Common/blob.service.js";
 import { Hospital } from "../../../../models/Organizations/hospital.model.js";
@@ -529,6 +530,12 @@ export class MobilePrescriptionController {
                     where: { Id: String(id) }
                 });
             } else {
+                // A prescription number or appointment id is easy to guess (they count up), so these
+                // lookups need a signed-in user; the random id alone works as a share link.
+                const identity = await resolveRequestIdentity(req);
+                if (!identity.user) {
+                    return res.status(401).json(ApiResponse.error("Sign in to open a prescription by its number."));
+                }
                 // Support looking up by AppointmentId or PrescriptionNumber
                 prescription = await prescriptionRepo.findOne({
                     where: [

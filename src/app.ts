@@ -7,6 +7,7 @@ import { mobileRouterV1 } from './MobileApi/v1/routes/index.js';
 import { medSenseService } from './services/Appointments/medsense.service.js';
 import { abdmCallbackRouter } from './routes/Abdm/abdm.routes.js';
 import { hiuCallbackRouter, hiuDataPushRouter } from './routes/Abdm/hiu-callback.routes.js';
+import { attemptLimiter, errorHandler, securityHeaders } from './middlewares/security.middleware.js';
 
 import path from 'path';
 
@@ -17,7 +18,11 @@ const app: Application = express();
 // Entities with a joined User row must never send its password hash to a client.
 app.set('json replacer', (key: string, value: unknown) => (key === 'PasswordHash' ? undefined : value));
 
+// Allowed browser origins are set in Azure's CORS settings, which answer before the app does.
+// Every response carries the standard protective headers.
+app.disable('x-powered-by');
 app.use(cors());
+app.use(securityHeaders);
 
 // ABDM M3 data push from HIPs (encrypted records). It has its own JSON parser with the
 // ABDM_DATA_PUSH_MAX_MB limit and a JSON 413, so it is mounted before the global 100 KB parser,
@@ -31,6 +36,8 @@ app.use(express.json({
     }
 }));
 app.use(express.urlencoded({ extended: true }));
+// Limits login, OTP and password-reset attempts per IP and per account (answers 429).
+app.use(attemptLimiter);
 app.use('/public', express.static(path.resolve(process.cwd(), 'public')));
 
 // ABDM gateway callbacks (Scan and Share; M3 consent and data flow). Authenticated by ABDM's signed
@@ -67,5 +74,8 @@ app.post('/api/webhooks/medsense', async (req, res) => {
 app.get('/health', (req, res) => {
     res.status(200).json({ status: 'UP', timestamp: new Date().toISOString() });
 });
+
+// Errors end here as short JSON, never Express's HTML page with the stack trace.
+app.use(errorHandler);
 
 export default app;

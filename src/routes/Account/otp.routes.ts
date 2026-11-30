@@ -2,6 +2,7 @@ import { Router } from "express";
 import { otpController } from "../../controllers/Account/otp.controller.js";
 import { userController } from "../../controllers/Account/user.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
+import { staffJwtMiddleware } from "../../middlewares/staff-jwt.middleware.js";
 
 const otpRouter = Router();
 
@@ -16,6 +17,7 @@ otpRouter.post("/resendOTP", authMiddleware, otpController.resendOTP.bind(otpCon
 otpRouter.post("/verifyOTP", authMiddleware, otpController.verifyOTP.bind(otpController));
 
 // Public check for account existence
-otpRouter.get("/checkPrimary/:phoneNumber", userController.getPrimaryAccount.bind(userController));
+// Says whether a phone number has an account, and its roles: staff only (onboarding pages).
+otpRouter.get("/checkPrimary/:phoneNumber", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
 
 export { otpRouter };

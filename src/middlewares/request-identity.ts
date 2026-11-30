@@ -5,11 +5,13 @@ import { verifyAccessToken } from "../utils/jwt.utils.js";
 import { findByAccessToken } from "../repositories/Account/token.repository.js";
 
 /**
- * Released mobile builds identify themselves with userId + deviceId and no token.
- * Set ALLOW_LEGACY_USER_HEADERS=false once those builds are retired; a claimed
- * identity is then only honoured on top of a valid access token.
+ * Old mobile builds identified themselves with userId + deviceId and no token. The current app
+ * sends its Bearer token on every call after login (checked 2026-11-26), so a claimed identity is
+ * now honoured only on top of a valid access token, as the linked family profile it names.
+ * ALLOW_LEGACY_USER_HEADERS=true brings the old behaviour back for an environment that still
+ * serves such builds: then anyone who sends a user's id is taken as that user.
  */
-export const legacyUserHeadersAllowed = () => process.env.ALLOW_LEGACY_USER_HEADERS !== "false";
+export const legacyUserHeadersAllowed = () => process.env.ALLOW_LEGACY_USER_HEADERS === "true";
 
 const sameId = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 

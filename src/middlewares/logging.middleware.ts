@@ -13,7 +13,7 @@ const isShareRequest = (path: string) => /\/shared-profile\/|\/patient\/share-li
 const apiLogRepository = AppDataSource.getRepository(APILog);
 
 // The public booking pages only read these. Changing them needs a signed-in user.
-const READ_ONLY_PUBLIC_PREFIXES = ["/api/hospitals", "/api/providers", "/api/default-organization", "/api/default-organizations"];
+const READ_ONLY_PUBLIC_PREFIXES = ["/api/hospitals", "/api/providers", "/api/default-organization", "/api/default-organizations", "/api/payments/hospital-configuration"];
 
 /** Requests under a public prefix that the public pages never make. */
 function isStaffOnlyRequest(method: string, path: string): boolean {
@@ -49,7 +49,6 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
         "/api/payments/hospital-configuration",
         "/api/payments/create-order",
         "/api/payments/verify",
-        "/api/payments/by-appointment",
         "/api/appointments/book",
         "/api/appointments/book-from-pulse",
         "/api/providers",
@@ -68,11 +67,7 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
         "/api/patients/register",
         "/api/patients/quick-check",
         "/api/patients/next-token",
-        "/api/users/updateUser",
-        "/api/users/checkPrimary",
         "/api/users/check-email",
-        "/api/Account/checkPrimary",
-        "/api/otp/checkPrimary",
         "/api/default-organization",
         "/api/default-organizations",
         "/api/appointments/book-from-pulse",

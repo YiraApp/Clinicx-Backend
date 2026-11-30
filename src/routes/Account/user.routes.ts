@@ -2,6 +2,10 @@ import { Router } from "express";
 import { userController } from "../../controllers/Account/user.controller.js";
 import { otpController } from "../../controllers/Account/otp.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
+import { createRoleMiddleware, staffJwtMiddleware } from "../../middlewares/staff-jwt.middleware.js";
+
+/** Changing another user's email, phone or password: the user-management pages' admins only. */
+const userAdminsOnly = createRoleMiddleware(["Yira System Admin", "Org Admin", "Hospital Admin"]);
 
 const userRouter = Router();
 
@@ -28,12 +32,13 @@ userRouter.post("/verifyOTP", otpController.verifyOTP.bind(otpController));
 /**
  * Update existing user and sync roles.
  */
-userRouter.post("/updateUser", userController.updateUser.bind(userController));
+userRouter.post("/updateUser", staffJwtMiddleware, userAdminsOnly, userController.updateUser.bind(userController));
 
 /**
  * Check if a primary account exists for a phone number.
  */
-userRouter.get("/checkPrimary/:phoneNumber", userController.getPrimaryAccount.bind(userController));
+// Says whether a phone number has an account, and its roles: staff only.
+userRouter.get("/checkPrimary/:phoneNumber", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
 
 /**
  * Check if an email is available or belongs to another primary user account.
