@@ -2,10 +2,8 @@ import { Router } from "express";
 import { userController } from "../../controllers/Account/user.controller.js";
 import { otpController } from "../../controllers/Account/otp.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
-import { createRoleMiddleware, staffJwtMiddleware } from "../../middlewares/staff-jwt.middleware.js";
-
-/** Changing another user's email, phone or password: the user-management pages' admins only. */
-const userAdminsOnly = createRoleMiddleware(["Yira System Admin", "Org Admin", "Hospital Admin"]);
+import { staffJwtMiddleware } from "../../middlewares/staff-jwt.middleware.js";
+import { userSaveGuard } from "../../middlewares/user-save-guard.js";
 
 const userRouter = Router();
 
@@ -30,9 +28,10 @@ userRouter.post("/sendOTP", otpController.sendOTP.bind(otpController));
 userRouter.post("/verifyOTP", otpController.verifyOTP.bind(otpController));
 
 /**
- * Update existing user and sync roles.
+ * Update existing user and sync roles. Admins: any user. Other staff, patients and signed-out
+ * registration pages: patients only, as user-save-guard.ts sets out.
  */
-userRouter.post("/updateUser", staffJwtMiddleware, userAdminsOnly, userController.updateUser.bind(userController));
+userRouter.post("/updateUser", userSaveGuard, userController.updateUser.bind(userController));
 
 /**
  * Check if a primary account exists for a phone number.
