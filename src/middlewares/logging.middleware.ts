@@ -68,6 +68,9 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
         "/api/patients/quick-check",
         "/api/patients/next-token",
         "/api/users/check-email",
+        // The self-registration pages save new patients signed out; user-save-guard.ts checks the token
+        // itself and limits a signed-out call to creating a brand-new patient.
+        "/api/users/updateUser",
         "/api/default-organization",
         "/api/default-organizations",
         "/api/appointments/book-from-pulse",
