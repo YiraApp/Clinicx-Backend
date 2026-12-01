@@ -237,7 +237,8 @@ export class AbhaLoginService {
      */
     async findByMobile(input: { mobile: string; staffUserId: string }): Promise<{ sessionId: string | null; accounts: { index: number; abhaNumber: string; name: string; gender: string | null }[] }> {
         const mobile = String(input.mobile ?? "");
-        if (!/^\d{10}$/.test(mobile)) {
+        // An Indian mobile: 10 digits starting 6 to 9 (VRFY_ABHA_301). Anything else never reaches ABDM.
+        if (!/^[6-9]\d{9}$/.test(mobile)) {
             throw new AbhaJourneyError(400, "validation", "Please enter a valid mobile number.", { field: "mobile" });
         }
         this.assertConfigured("profile/account/abha/search");
@@ -333,11 +334,15 @@ export class AbhaLoginService {
         }
         assertCanResend(login.otp, this.clock());
 
+        // A request that named its own transaction repeats it: find by mobile's index login belongs to the
+        // search's transaction, and ABDM refuses the OTP's own ("Invalid Transaction or Login ID").
+        // Every other login resends on the transaction the first OTP opened.
+        const ownTxnId = text((login.requestBody as { txnId?: unknown }).txnId);
         const response = await withCertificateCheck(this.crypto, () => this.gateway.call<{ txnId?: string; message?: string }>({
             operation: "login/request/otp (resend)",
             method: "POST",
             path: login.requestPath,
-            body: { ...login.requestBody, txnId: session.txnId },
+            body: { ...login.requestBody, txnId: ownTxnId || session.txnId },
         }));
         session.txnId = text(response.txnId) || session.txnId;
         login.otp = { sentAt: this.clock(), resends: login.otp.resends + 1 };

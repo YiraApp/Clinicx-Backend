@@ -126,7 +126,11 @@ export class PatientSummaryRepository {
                 emergencyContactName: user.EmergencyContactName,
                 emergencyContactPhone: user.EmergencyContactPhone,
                 tokenNumber: registration?.TokenNumber || user.TokenNumber || null,
-                employeeId: user.EmployeeId || registration?.EmployeeId || null
+                employeeId: user.EmployeeId || registration?.EmployeeId || null,
+                // The ABHA linked to this patient: the edit page shows it and keeps name, date of birth
+                // and gender as the ABHA has them (VRFY_ABHA_102/202).
+                abhaNumber: user.AbhaNumber || null,
+                abhaAddress: user.AbhaAddress || null
             },
             tokenNumber: registration?.TokenNumber || user.TokenNumber || null,
             employeeId: user.EmployeeId || registration?.EmployeeId || null,

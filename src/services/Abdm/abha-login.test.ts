@@ -317,6 +317,26 @@ test("find by mobile lists accounts, then sends the OTP only for the chosen one"
     assert.equal(result.status, "verified");
 });
 
+test("find by mobile takes only an Indian mobile, 10 digits starting 6 to 9 (VRFY_ABHA_301)", async () => {
+    for (const mobile of ["1234567890", "5876540903", "98765409031", "98765 4090", "abcdefghij", ""]) {
+        await assert.rejects(service.findByMobile({ mobile, staffUserId: STAFF }), (error: unknown) => error instanceof AbhaJourneyError && error.message === "Please enter a valid mobile number.");
+    }
+    assert.equal(calls.length, 0, "an invalid number never reaches ABDM");
+});
+
+test("a find-by-mobile resend repeats the index request on the search's transaction", async () => {
+    answer = ((normal) => (call: AbdmCall) => call.path.endsWith("/profile/account/abha/search")
+        ? [{ txnId: "txn-search", ABHA: [{ index: 1, ABHANumber: "xx-xxxx-xxxx-3333", name: "Asha", gender: "F" }] }]
+        : normal(call))(answer);
+    const found = await service.findByMobile({ mobile: "9876540903", staffUserId: STAFF });
+    await service.requestFindOtp({ sessionId: found.sessionId!, staffUserId: STAFF, index: 1 });
+    now += 60_000;
+    const resent = await service.resendLoginOtp({ sessionId: found.sessionId!, staffUserId: STAFF });
+    // The first OTP answered with its own txnId ("txn-login"); the index still belongs to the search.
+    assert.deepEqual(calls[2]!.body, { scope: ["abha-login", "search-abha", "mobile-verify"], loginHint: "index", loginId: "enc(1)", otpSystem: "abdm", txnId: "txn-search" });
+    assert.equal(resent.resendsLeft, 1);
+});
+
 test("a mobile with no ABHA is an empty answer, not an error: ABDM-1114 or an empty ABHA list", async () => {
     answer = () => new AbdmApiError({ status: 404, kind: "rejected", operation: "search", code: "ABDM-1114", message: "User not found." });
     assert.deepEqual(await service.findByMobile({ mobile: "9876540903", staffUserId: STAFF }), { sessionId: null, accounts: [] });
