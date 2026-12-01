@@ -1072,12 +1072,16 @@ test("the sweep fetches nothing while the HIU is not configured, or for an artef
 });
 
 for (const status of ["DENIED", "EXPIRED"]) {
-    test(`${status} ends the request with an empty acknowledgement, and never fetches`, async () => {
+    test(`${status} with no artefact ends the request, sends no acknowledgement (nothing to acknowledge), and never fetches`, async () => {
         const row = await raised();
         await notify(status, [], `notify-${status}`);
         assert.equal(row.status, status);
-        assert.deepEqual(pathsCalled(), ["request/init", "request/hiu/on-notify"]);
-        assert.deepEqual(calls[1]!.call.body, { acknowledgement: [], response: { requestId: `notify-${status}` } });
+        // ABDM refuses an empty acknowledgement list, and there is no artefact to name: nothing is sent.
+        assert.deepEqual(pathsCalled(), ["request/init"]);
+        const ack = audits.find((event) => event.event === "ON_NOTIFY_SENT")!;
+        assert.equal(ack.outcome, "IGNORED");
+        assert.equal(ack.requestId, `notify-${status}`);
+        assert.equal(ack.detail, "no consent artefact to acknowledge");
 
         // Repeats, and a later status call, change nothing and fetch nothing.
         const statusAt = row.statusAt;
@@ -1094,12 +1098,12 @@ for (const status of ["DENIED", "EXPIRED"]) {
 test("a refused acknowledgement is audited with ABDM's message beside its code, digits masked", async () => {
     await raised();
     gatewayFault = (call) => call.path.endsWith("/hiu/on-notify")
-        ? new AbdmApiError({ status: 400, kind: "rejected", operation: "consent/v3/request/hiu/on-notify", code: "ABDM-9999", message: "Acknowledgment should not be null or empty 1234567890" })
+        ? new AbdmApiError({ status: 400, kind: "rejected", operation: "consent/v3/request/hiu/on-notify", code: "ABDM-9999", message: "Invalid ConsentId, Please provide a valid ConsentId 1234567890" })
         : null;
-    await notify("DENIED", [], "notify-denied");
+    await notify("GRANTED", [ARTEFACT_A], "notify-granted");
     const row = audits.find((event) => event.event === "ON_NOTIFY_SENT")!;
     assert.equal(row.outcome, "FAILED");
-    assert.equal(row.detail, "ABDM-9999: Acknowledgment should not be null or empty [digits]");
+    assert.equal(row.detail, "ABDM-9999: Invalid ConsentId, Please provide a valid ConsentId [digits]");
 });
 
 test("a notification for a consent request we do not hold is dropped, unacknowledged", async () => {

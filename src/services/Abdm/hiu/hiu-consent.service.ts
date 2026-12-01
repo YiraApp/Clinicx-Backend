@@ -44,7 +44,7 @@ import {
  *   staff form  ──► consent/request/init (REQUEST-ID stored first)      ──► on-init: ABDM's consentRequestId
  *   patient decides in their ABHA app                                   ──► notify: GRANTED + every artefact id,
  *                                                                           DENIED, EXPIRED or REVOKED
- *   we acknowledge on hiu/on-notify (one entry per artefact), then for EACH granted artefact
+ *   we acknowledge on hiu/on-notify (one entry per artefact; none to send when it names no artefact), then for EACH granted artefact
  *   consent/fetch (REQUEST-ID stored first)                             ──► on-fetch: what was granted
  *   and hand the artefact to the data-flow service (HealthInformationRequester).
  *
@@ -1263,7 +1263,8 @@ export class HiuConsentService {
 
     /**
      * notify: the patient's decision. Every artefact id is stored, the notification is acknowledged on
-     * hiu/on-notify with one entry per artefact, and each granted artefact not yet fetched is fetched.
+     * hiu/on-notify with one entry per artefact (one that names none, such as a denial, has nothing to
+     * acknowledge and is recorded instead), and each granted artefact not yet fetched is fetched.
      * DENIED and EXPIRED end the request (no fetch, no retry); REVOKED ends the named artefacts, and
      * with them the whole request: its other facilities are CLOSED (ABDM is told only of the ones it
      * named), and what was received under all of them is deleted. A facility already past its
@@ -1734,10 +1735,24 @@ export class HiuConsentService {
         }
     }
 
-    /** hiu/on-notify: one OK per artefact the notification named (none for DENIED or EXPIRED). */
+    /**
+     * hiu/on-notify: one OK per artefact the notification named. A notification that names none (a
+     * denial, or a request that lapsed unanswered) has nothing to acknowledge: the call takes one
+     * entry per artefact, and the sandbox refuses an empty list ("ABDM-9999: Acknowledgment should
+     * not be null or empty") and a consent request id in place of an artefact id (ABDM-1080). It is
+     * recorded IGNORED, not sent; ABDM does not repeat such a notification.
+     */
     private async acknowledge(row: ConsentRequestRow, notifyRequestId: string | null, artefactIds: string[]): Promise<void> {
         if (!notifyRequestId) {
             console.warn(`[ABDM HIU] notify for request=${row.id} carried no REQUEST-ID; cannot acknowledge`);
+            return;
+        }
+        if (artefactIds.length === 0) {
+            await this.record(row, HIU_AUDIT_EVENTS.ON_NOTIFY_SENT, HIU_AUDIT_OUTCOMES.IGNORED, {
+                requestId: notifyRequestId,
+                detail: "no consent artefact to acknowledge",
+            });
+            console.log(`[ABDM HIU] notify REQUEST-ID=${notifyRequestId} for request=${row.id} names no consent artefact; nothing to acknowledge`);
             return;
         }
         const ackRequestId = this.newId();
