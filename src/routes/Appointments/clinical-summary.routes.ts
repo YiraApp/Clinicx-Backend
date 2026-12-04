@@ -2,9 +2,10 @@ import { Router } from "express";
 import { clinicalSummaryController } from "../../controllers/Appointments/clinical-summary.controller.js";
 import { postVisitController } from "../../controllers/Appointments/post-visit.controller.js";
 import multer from "multer";
+import { checkedMulter } from "../../middlewares/input-safety.middleware.js";
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = checkedMulter(multer({ storage: multer.memoryStorage() }));
 
 // Get raw clinical summary data for generation
 router.get("/:appointmentId", clinicalSummaryController.getSummary);

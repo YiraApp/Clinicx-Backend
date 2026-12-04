@@ -3,11 +3,12 @@ import { labPackageController as c } from "../../controllers/LabPackages/lab-pac
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
 import { upload } from "../../middlewares/upload.middleware.js";
 import multer from "multer";
+import { checkedMulter } from "../../middlewares/input-safety.middleware.js";
 
 const labPackageRouter = Router();
 
 // India Post's national directory CSV is larger than the usual 10 MB upload limit
-const directoryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
+const directoryUpload = checkedMulter(multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } }));
 
 // Orders: Yira System Admin (all hospitals) and hospital staff (their hospitals); checked in the service
 labPackageRouter.get("/orders", authMiddleware, c.listOrders.bind(c));

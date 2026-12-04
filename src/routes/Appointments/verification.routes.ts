@@ -2,9 +2,10 @@ import { Router } from "express";
 import { verificationController } from "../../controllers/Appointments/verification.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
 import multer from "multer";
+import { checkedMulter } from "../../middlewares/input-safety.middleware.js";
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = checkedMulter(multer({ storage: multer.memoryStorage() }));
 
 // All verification routes are protected
 router.use(authMiddleware);

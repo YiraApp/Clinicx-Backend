@@ -2,6 +2,7 @@ import express from 'express';
 import type { Application } from 'express';
 import cors from 'cors';
 import { loggingMiddleware } from './middlewares/logging.middleware.js';
+import { inputSafetyMiddleware } from './middlewares/input-safety.middleware.js';
 import router from './routes/index.js';
 import { mobileRouterV1 } from './MobileApi/v1/routes/index.js';
 import { medSenseService } from './services/Appointments/medsense.service.js';
@@ -27,6 +28,9 @@ app.use('/public', express.static(path.resolve(process.cwd(), 'public')));
 
 // Global Logging + Auth Middleware
 app.use(loggingMiddleware);
+
+// Input validation: no < > in text fields, no < > ( ) in names, codes and contact fields
+app.use(inputSafetyMiddleware);
 
 // API Routes
 app.use('/api', router);
