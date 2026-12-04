@@ -3,6 +3,12 @@
 # straight from the build job, like the QA workflow: the organisation's GitHub artifact storage
 # quota is full, so an artifact upload would fail and stop the deploy. The package is the same
 # four items as before.
+#
+# Environments (API -> database):
+#   Dev:  https://clinicx-api-dev.azurewebsites.net (this workflow, branch Dev) -> shared dev DB (yiralifesqldev / ClinicX),
+#         set in the Azure app's environment variables (DB_HOST, DB_NAME, DB_USER, DB_PASSWORD)
+#   QA:   https://clinicx-api-qa.azurewebsites.net (ABHABang-26-10) -> shared dev DB, with the ABHA (ABDM) code
+#   Prod: https://clinicsapi-fegha0fkfrcnfufu.centralindia-01.azurewebsites.net (15-10-26) -> production DB
 # Docs for the Azure Web Apps Deploy action: https://github.com/Azure/webapps-deploy
 
 name: Build and deploy Node.js app to Azure Web App - Clinicx-api-dev (branch Dev)
