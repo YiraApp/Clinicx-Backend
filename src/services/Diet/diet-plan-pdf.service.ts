@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { rangeText, sumRange, type NutrientRange } from "./diet-alternatives.js";
 import fs from "fs";
 import path from "path";
 import axios from "axios";
@@ -20,6 +21,8 @@ export interface DietPlanPdfMeal {
     carbsG?: number;
     fatG?: number;
     notes?: string;
+    /** Foods of the same day and slot with the same group are alternatives: printed "Idli OR Dosa". */
+    alternativeGroup?: number | null;
 }
 
 export interface DietPlanPdfInput {
@@ -47,6 +50,10 @@ export interface DietPlanPdfInput {
         gender?: string;
         phoneNumber?: string;
         bloodGroup?: string;
+        /** The height, weight and allergies the doctor prepared the plan for. */
+        heightCm?: number;
+        weightKg?: number;
+        allergies?: string;
     };
     plan: {
         id: number;
@@ -75,13 +82,15 @@ const MUTED = "#64748B";
 const FAINT = "#94A3B8";
 const LINE = "#E2E8F0";
 
-const PAGE_WIDTH = 595.28;
+// A4 landscape, so a week's menu reads across the page: one column per day.
+const PAGE_WIDTH = 841.89;
+const PAGE_HEIGHT = 595.28;
 const MARGIN = 36;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 /** Content stops here; the page number sits below it. */
-const FLOW_BOTTOM = 780;
+const FLOW_BOTTOM = PAGE_HEIGHT - 62;
 /** Text past this line would make PDFKit start a new page on its own. */
-const PAGE_BOTTOM = 841.89 - 30;
+const PAGE_BOTTOM = PAGE_HEIGHT - 30;
 const PAGE_TOP = 36;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -105,6 +114,9 @@ const minutesOf = (time?: string) => {
 
 const num = (value: number) => (Number.isInteger(value) ? value.toLocaleString("en-IN") : (Math.round(value * 10) / 10).toLocaleString("en-IN"));
 const grams = (value?: number) => (value !== undefined && value !== null && value > 0 ? `${num(value)} g` : "-");
+/** A total that may be a range (OR choices): "1,450" or "1,450–1,620". */
+const numRange = (r: NutrientRange) => rangeText(r, (n) => num(Math.round(n)));
+const gramsRange = (r: NutrientRange) => (r.max > 0 ? `${rangeText(r, (n) => num(Math.round(n * 10) / 10))} g` : "-");
 const hasValue = (value?: number) => value !== undefined && value !== null && value > 0;
 
 function isValidImageBuffer(buf: Buffer): boolean {
@@ -140,7 +152,12 @@ function adviceLines(notes?: string): string[] {
         .filter((line) => line.length > 0);
 }
 
-type Slot = { name: string; time: string; items: DietPlanPdfMeal[] };
+/** A food of a slot; [orOption] when it is an alternative to the food before it ("OR Dosa"). */
+type SlotItem = DietPlanPdfMeal & { orOption?: boolean };
+type Slot = { name: string; time: string; items: SlotItem[] };
+
+/** The OR group key of a meal (day, slot and group), or null for an ordinary food. */
+const groupKey = (m: DietPlanPdfMeal) => (m.alternativeGroup ? `${m.dayNumber}|${pdfText(m.slot).toLowerCase()}|${m.alternativeGroup}` : null);
 
 function slotsOfDay(meals: DietPlanPdfMeal[], day: number): Slot[] {
     const slots = new Map<string, Slot>();
@@ -152,6 +169,18 @@ function slotsOfDay(meals: DietPlanPdfMeal[], day: number): Slot[] {
             slot.items.push(meal);
             slots.set(key, slot);
         });
+    // The options of an OR choice are printed together, each after the first marked "OR"
+    for (const slot of slots.values()) {
+        const ordered: SlotItem[] = [];
+        const placed = new Set<DietPlanPdfMeal>();
+        for (const item of slot.items) {
+            if (placed.has(item)) continue;
+            const key = groupKey(item);
+            const options = key ? slot.items.filter((m) => groupKey(m) === key) : [item];
+            options.forEach((m, i) => { ordered.push({ ...m, orOption: i > 0 }); placed.add(m); });
+        }
+        slot.items = ordered;
+    }
     return [...slots.values()].sort((a, b) => minutesOf(a.time) - minutesOf(b.time));
 }
 
@@ -162,12 +191,14 @@ export class DietPlanPdfService {
         const patientName = pdfText(data.patient.name) || "Patient";
         const planName = pdfText(data.plan.name) || "Diet Plan";
         const rawDoctor = pdfText(data.doctor.name);
-        const doctorName = rawDoctor ? (rawDoctor.toLowerCase().startsWith("dr") ? rawDoctor : `Dr. ${rawDoctor}`) : "NA";
+        // Nothing missing is printed as "NA": it is left blank (the doctor can write it in) or left out
+        const doctorName = rawDoctor ? (rawDoctor.toLowerCase().startsWith("dr") ? rawDoctor : `Dr. ${rawDoctor}`) : "";
 
         return new Promise<Buffer>((resolve, reject) => {
             try {
                 const doc = new PDFDocument({
                     size: "A4",
+                    layout: "landscape",
                     margins: { top: 30, bottom: 30, left: MARGIN, right: MARGIN },
                     bufferPages: true,
                     info: {
@@ -224,14 +255,15 @@ export class DietPlanPdfService {
                 const address = [pdfText(data.hospital.address), pdfText(data.hospital.city), state ? `${state}${pincode ? ` - ${pincode}` : ""}` : pincode]
                     .filter(Boolean)
                     .join(", ");
+                // A missing contact is left out of the line
                 const contact = [
-                    `Ph: ${pdfText(data.hospital.helpline) || "NA"}`,
-                    `Email: ${pdfText(data.hospital.email) || "NA"}`,
-                    `Web: ${pdfText(data.hospital.website) || "NA"}`,
-                ].join("  |  ");
+                    pdfText(data.hospital.helpline) ? `Ph: ${pdfText(data.hospital.helpline)}` : "",
+                    pdfText(data.hospital.email) ? `Email: ${pdfText(data.hospital.email)}` : "",
+                    pdfText(data.hospital.website) ? `Web: ${pdfText(data.hospital.website)}` : "",
+                ].filter(Boolean).join("  |  ");
                 const headerBottom = drawStack([
-                    { text: pdfText(data.hospital.name) || "NA", font: "Helvetica-Bold", size: 15, color: NAVY },
-                    { text: address || "Address: NA", font: "Helvetica", size: 8, color: "#475569", gap: 4 },
+                    { text: pdfText(data.hospital.name), font: "Helvetica-Bold", size: 15, color: NAVY },
+                    { text: address, font: "Helvetica", size: 8, color: "#475569", gap: 4 },
                     { text: contact, font: "Helvetica", size: 7.5, color: MUTED, gap: 3 },
                 ], headerX, y + 2, headerWidth);
 
@@ -254,7 +286,7 @@ export class DietPlanPdfService {
                 // A draft being previewed has no number yet.
                 doc.font("Helvetica-Bold").fontSize(8.5).fillColor(NAVY).text(data.plan.id ? `Plan No: ${data.plan.id}` : "Preview - not saved", MARGIN + 10, y + 7, { lineBreak: false });
                 doc.font("Helvetica").fontSize(8).fillColor(BODY)
-                    .text(`Prescribed: ${pdfDate(data.plan.prescribedOn) || "NA"}`, MARGIN + 130, y + 7, { lineBreak: false });
+                    .text(`Prescribed: ${pdfDate(data.plan.prescribedOn) || ""}`.trim(), MARGIN + 130, y + 7, { lineBreak: false });
                 doc.font("Helvetica-Bold").fontSize(8).fillColor(SKY)
                     .text(validity, MARGIN + 270, y + 7, { width: CONTENT_WIDTH - 280, align: "right", lineBreak: false });
 
@@ -262,17 +294,33 @@ export class DietPlanPdfService {
                 y += 30;
                 const half = CONTENT_WIDTH / 2;
                 const colWidth = half - 24;
-                const qual = pdfText(data.doctor.qualification) || "NA";
-                const spec = pdfText(data.doctor.specialty) || "NA";
-                const reg = pdfText(data.doctor.registrationNumber) || "NA";
-                const age = data.patient.age !== undefined && data.patient.age !== null && String(data.patient.age).trim() !== "" ? `${data.patient.age} Yrs` : "NA";
+                // The doctor's details keep their labels, blank when missing; the patient's missing ones are left out
+                const qual = pdfText(data.doctor.qualification);
+                const spec = pdfText(data.doctor.specialty);
+                const reg = pdfText(data.doctor.registrationNumber);
+                const age = data.patient.age !== undefined && data.patient.age !== null && String(data.patient.age).trim() !== "" ? `${data.patient.age} Yrs` : "";
                 const rawPatientId = pdfText(data.patient.patientId);
-                const patientId = !rawPatientId || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawPatientId) ? "NA" : rawPatientId;
+                const patientId = !rawPatientId || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawPatientId) ? "" : rawPatientId;
+                const joinPresent = (parts: string[]) => parts.filter(Boolean).join("  |  ");
+                const patientFacts = joinPresent([age ? `Age: ${age}` : "", pdfText(data.patient.gender) ? `Gender: ${pdfText(data.patient.gender)}` : "", pdfText(data.patient.bloodGroup) ? `Blood: ${pdfText(data.patient.bloodGroup)}` : ""]);
+                const patientContact = joinPresent([patientId ? `Patient ID: ${patientId}` : "", pdfText(data.patient.phoneNumber) ? `Ph: ${pdfText(data.patient.phoneNumber)}` : ""]);
                 const patientLines: Line[] = [
                     { text: "PATIENT", font: "Helvetica-Bold", size: 7.5, color: SKY },
                     { text: patientName, font: "Helvetica-Bold", size: 10, color: INK, gap: 4 },
-                    { text: `Age: ${age}  |  Gender: ${pdfText(data.patient.gender) || "NA"}  |  Blood: ${pdfText(data.patient.bloodGroup) || "NA"}`, font: "Helvetica", size: 8, color: BODY, gap: 3 },
-                    { text: `Patient ID: ${patientId}  |  Ph: ${pdfText(data.patient.phoneNumber) || "NA"}`, font: "Helvetica", size: 8, color: MUTED, gap: 2 },
+                    ...(patientFacts ? [{ text: patientFacts, font: "Helvetica", size: 8, color: BODY, gap: 3 } as Line] : []),
+                    ...(patientContact ? [{ text: patientContact, font: "Helvetica", size: 8, color: MUTED, gap: 2 } as Line] : []),
+                    // The height, weight and allergies the plan was prepared for (left out when not given)
+                    ...(() => {
+                        const h = Number(data.patient.heightCm) > 0 ? Number(data.patient.heightCm) : 0;
+                        const w = Number(data.patient.weightKg) > 0 ? Number(data.patient.weightKg) : 0;
+                        const bmi = h && w ? Math.round((w / ((h / 100) ** 2)) * 10) / 10 : 0;
+                        const parts = [h ? `Height: ${h} cm` : "", w ? `Weight: ${w} kg` : "", bmi ? `BMI: ${bmi}` : ""].filter(Boolean);
+                        const allergies = pdfText(data.patient.allergies);
+                        return [
+                            ...(parts.length ? [{ text: parts.join("  |  "), font: "Helvetica-Bold", size: 8, color: BODY, gap: 3 } as Line] : []),
+                            ...(allergies ? [{ text: `Allergies: ${allergies}`, font: "Helvetica-Bold", size: 8, color: "#B91C1C", gap: 2 } as Line] : []),
+                        ];
+                    })(),
                 ];
                 const doctorLines: Line[] = [
                     { text: "PRESCRIBED BY", font: "Helvetica-Bold", size: 7.5, color: SKY },
@@ -297,7 +345,7 @@ export class DietPlanPdfService {
                 const totalDays = Math.max(1, Math.trunc(data.plan.totalDays) || 1);
                 const facts = [
                     pdfText(data.plan.condition) ? `Goal / condition: ${pdfText(data.plan.condition)}` : "",
-                    `Diet type: ${pdfText(data.plan.dietType) || "Veg"}`,
+                    `Diet type: ${pdfText(data.plan.dietType) || "Veg"}${/^jain$/i.test(pdfText(data.plan.dietType)) ? " (no onion, garlic, potato or other root vegetables)" : ""}`,
                     totalDays > 1 ? `${totalDays}-day menu that repeats` : "Same menu every day",
                 ].filter(Boolean);
                 doc.font("Helvetica").fontSize(8.5).fillColor(BODY).text(facts.join("   |   "), MARGIN, y, { width: CONTENT_WIDTH });
@@ -339,22 +387,25 @@ export class DietPlanPdfService {
                 const anyEstimated = data.plan.meals.some((m) => m.estimated && m.calories > 0);
                 doc.font("Helvetica").fontSize(8).fillColor(MUTED).text(
                     (totalDays > 1
-                        ? `Follow Day 1 to Day ${totalDays} in order, then start again from Day 1.`
+                        ? `Each column is one day. Follow Day 1 to Day ${totalDays} in order, then start again from Day 1.`
                         : "Follow these meals every day.")
                         + (anyEstimated ? "  ~ marks calories worked out from the food's protein, carbs and fat." : ""),
                     MARGIN, y, { width: CONTENT_WIDTH },
                 );
                 y = doc.y + 8;
 
+                // The same-menu-every-day table: its columns share the landscape width in the same proportions.
+                const scale = CONTENT_WIDTH / 523.28;
+                const w = (pt: number) => Math.round(pt * scale);
                 const cols = [
                     // Number columns are wide enough for a day's totals in the thousands ("1,107.9 g").
-                    { key: "meal", title: "MEAL / TIME", width: 88 },
-                    { key: "food", title: "FOOD", width: 160 },
-                    { key: "portion", title: "PORTION", width: 87 },
-                    { key: "kcal", title: "KCAL", width: 46, align: "right" as const },
-                    { key: "p", title: "PROTEIN", width: 48, align: "right" as const },
-                    { key: "c", title: "CARBS", width: 48, align: "right" as const },
-                    { key: "f", title: "FAT", width: CONTENT_WIDTH - (88 + 160 + 87 + 46 + 48 + 48), align: "right" as const },
+                    { key: "meal", title: "MEAL / TIME", width: w(88) },
+                    { key: "food", title: "FOOD", width: w(160) },
+                    { key: "portion", title: "PORTION", width: w(87) },
+                    { key: "kcal", title: "KCAL", width: w(46), align: "right" as const },
+                    { key: "p", title: "PROTEIN", width: w(48), align: "right" as const },
+                    { key: "c", title: "CARBS", width: w(48), align: "right" as const },
+                    { key: "f", title: "FAT", width: CONTENT_WIDTH - (w(88) + w(160) + w(87) + w(46) + w(48) + w(48)), align: "right" as const },
                 ];
                 const colX: Record<string, number> = {};
                 cols.reduce((x, col) => {
@@ -372,12 +423,15 @@ export class DietPlanPdfService {
                     });
                     y += 18;
                 };
+                // Day totals; with OR choices each is a range (lowest to highest option)
                 const totalsText = (items: DietPlanPdfMeal[]) => {
-                    const sum = (pick: (m: DietPlanPdfMeal) => number | undefined) => items.reduce((total, m) => total + (pick(m) ?? 0), 0);
+                    const sum = (pick: (m: DietPlanPdfMeal) => number | undefined) => sumRange(items, (m) => pick(m) ?? 0, groupKey);
                     return { kcal: sum((m) => m.calories), p: sum((m) => m.proteinG), c: sum((m) => m.carbsG), f: sum((m) => m.fatG) };
                 };
 
-                for (let day = 1; day <= totalDays; day++) {
+                // A plan with several days is drawn as a weekly grid (below); this table is for the same menu every day.
+                const tableDays = totalDays > 1 ? 0 : totalDays;
+                for (let day = 1; day <= tableDays; day++) {
                     const slots = slotsOfDay(data.plan.meals, day);
                     const dayItems = slots.flatMap((s) => s.items);
                     const dayLabel = totalDays > 1 ? `DAY ${day}` : "EVERY DAY";
@@ -387,7 +441,7 @@ export class DietPlanPdfService {
                     if (dayItems.length) {
                         const sums = totalsText(dayItems);
                         doc.font("Helvetica").fontSize(8).fillColor(BODY).text(
-                            `${num(Math.round(sums.kcal))} kcal  |  Protein ${grams(sums.p)}  |  Carbs ${grams(sums.c)}  |  Fat ${grams(sums.f)}`,
+                            `${numRange(sums.kcal)} kcal  |  Protein ${gramsRange(sums.p)}  |  Carbs ${gramsRange(sums.c)}  |  Fat ${gramsRange(sums.f)}`,
                             MARGIN + 120, y + 6, { width: CONTENT_WIDTH - 130, align: "right", lineBreak: false },
                         );
                     }
@@ -403,7 +457,7 @@ export class DietPlanPdfService {
                     slots.forEach((slot, slotIndex) => {
                         let slotLabelShown = false;
                         slot.items.forEach((item, itemIndex) => {
-                            const food = keepUnits(pdfText(item.food) || "NA");
+                            const food = `${item.orOption ? "OR  " : ""}${keepUnits(pdfText(item.food))}`;
                             const notes = keepUnits(pdfText(item.notes));
                             const portion = keepUnits(pdfText(item.portion) || "-");
                             doc.font("Helvetica-Bold").fontSize(8.5);
@@ -463,11 +517,193 @@ export class DietPlanPdfService {
                     if (hasValue(t.calories)) {
                         doc.font("Helvetica").fillColor(MUTED).text(`Target ${num(Math.round(t.calories!))} kcal`, colX.portion + 6, y + 6, { width: widthOf("portion") - 8, lineBreak: false });
                     }
-                    doc.font("Helvetica-Bold").fillColor(INK).text(num(Math.round(sums.kcal)), colX.kcal + 4, y + 6, { width: widthOf("kcal") - 10, align: "right", lineBreak: false });
-                    doc.text(grams(sums.p), colX.p + 2, y + 6, { width: widthOf("p") - 8, align: "right", lineBreak: false });
-                    doc.text(grams(sums.c), colX.c + 2, y + 6, { width: widthOf("c") - 8, align: "right", lineBreak: false });
-                    doc.text(grams(sums.f), colX.f + 2, y + 6, { width: widthOf("f") - 8, align: "right", lineBreak: false });
+                    doc.font("Helvetica-Bold").fillColor(INK).text(numRange(sums.kcal), colX.kcal + 4, y + 6, { width: widthOf("kcal") - 10, align: "right", lineBreak: false });
+                    doc.text(gramsRange(sums.p), colX.p + 2, y + 6, { width: widthOf("p") - 8, align: "right", lineBreak: false });
+                    doc.text(gramsRange(sums.c), colX.c + 2, y + 6, { width: widthOf("c") - 8, align: "right", lineBreak: false });
+                    doc.text(gramsRange(sums.f), colX.f + 2, y + 6, { width: widthOf("f") - 8, align: "right", lineBreak: false });
                     y += 20 + 12;
+                }
+
+                // ── Weekly grid: one column per day (seven at most), one row per meal ──
+                // Every cell lists its foods in full (portion and kcal under each). Rows grow to fit their
+                // tallest cell; a row that doesn't fit the page moves to the next one, and a row taller than a
+                // whole page carries on there, with the day headings drawn again, so nothing is cut or overlaps.
+                if (totalDays > 1) {
+                    const LABEL_W = 96;
+                    const PAD = 5;
+                    const HEAD_H = 30;
+                    type Cell = { food: string; detail: string; notes: string; height: number };
+                    for (let first = 1; first <= totalDays; first += 7) {
+                        const days = Array.from({ length: Math.min(7, totalDays - first + 1) }, (_, i) => first + i);
+                        const colW = (CONTENT_WIDTH - LABEL_W) / days.length;
+                        const textW = colW - PAD * 2;
+                        const colX = (i: number) => MARGIN + LABEL_W + i * colW;
+                        const weekTitle = totalDays > 7 ? `WEEK ${Math.ceil(first / 7)}  ·  DAY ${days[0]} TO DAY ${days[days.length - 1]}` : "";
+
+                        // The meals of these days, in the order of their usual time
+                        const rowMap = new Map<string, { name: string; times: string[]; byDay: Map<number, Slot> }>();
+                        for (const d of days) {
+                            for (const slot of slotsOfDay(data.plan.meals, d)) {
+                                const key = slot.name.toLowerCase();
+                                const row = rowMap.get(key) ?? { name: slot.name, times: [], byDay: new Map<number, Slot>() };
+                                if (slot.time) row.times.push(slot.time);
+                                row.byDay.set(d, slot);
+                                rowMap.set(key, row);
+                            }
+                        }
+                        const usual = (times: string[]) => {
+                            const count = new Map<string, number>();
+                            for (const t of times) count.set(t, (count.get(t) ?? 0) + 1);
+                            return [...count.entries()].sort((a, b) => b[1] - a[1] || minutesOf(a[0]) - minutesOf(b[0]))[0]?.[0] ?? "";
+                        };
+                        const rows = [...rowMap.values()].map((r) => ({ ...r, time: usual(r.times) })).sort((a, b) => minutesOf(a.time) - minutesOf(b.time));
+                        const dayTotals = days.map((d) => totalsText(data.plan.meals.filter((m) => m.dayNumber === d)));
+
+                        const measure = (item: SlotItem): Cell => {
+                            const food = `${item.orOption ? "OR  " : ""}${keepUnits(pdfText(item.food))}`;
+                            const kcal = item.calories > 0 ? `${item.estimated ? "~" : ""}${num(Math.round(item.calories))} kcal` : "";
+                            const detail = [keepUnits(pdfText(item.portion)), kcal].filter(Boolean).join("  ·  ");
+                            const notes = keepUnits(pdfText(item.notes));
+                            doc.font("Helvetica-Bold").fontSize(7.5);
+                            let height = doc.heightOfString(food || " ", { width: textW });
+                            if (detail) { doc.font("Helvetica").fontSize(6.8); height += 1 + doc.heightOfString(detail, { width: textW }); }
+                            if (notes) { doc.font("Helvetica-Oblique").fontSize(6.5); height += 1 + doc.heightOfString(notes, { width: textW }); }
+                            return { food, detail, notes, height: height + 5 };
+                        };
+                        const timeNoteHeight = () => { doc.font("Helvetica-Bold").fontSize(6.8); return doc.heightOfString("00:00 AM", { width: textW }) + 2; };
+                        const labelLines = (row: { name: string; time: string }, continued: boolean): Line[] => [
+                            { text: row.name, font: "Helvetica-Bold", size: 8, color: INK },
+                            ...(row.time ? [{ text: row.time, font: "Helvetica", size: 7, color: MUTED, gap: 1 }] : []),
+                            ...(continued ? [{ text: "(continued)", font: "Helvetica-Oblique", size: 6.5, color: FAINT, gap: 1 }] : []),
+                        ];
+                        const totalsLines = (i: number) => {
+                            const s = dayTotals[i];
+                            const dayMeals = data.plan.meals.filter((m) => m.dayNumber === days[i]);
+                            if (!dayMeals.length) return { kcal: "No meals", macros: "" };
+                            // Protein, carbs and fat only when the foods have them
+                            const macros = s.p.max > 0 || s.c.max > 0 || s.f.max > 0 ? `P ${gramsRange(s.p)}  ·  C ${gramsRange(s.c)}  ·  F ${gramsRange(s.f)}` : "";
+                            return { kcal: `${numRange(s.kcal)} kcal`, macros };
+                        };
+                        const totalsHeight = () => {
+                            doc.font("Helvetica").fontSize(6.5);
+                            const macros = Math.max(0, ...days.map((_, i) => doc.heightOfString(totalsLines(i).macros || " ", { width: textW })));
+                            return Math.ceil(PAD + 11 + macros + PAD);
+                        };
+
+                        const gridHeader = (continued: boolean) => {
+                            doc.rect(MARGIN, y, CONTENT_WIDTH, HEAD_H).fill(NAVY);
+                            doc.font("Helvetica-Bold").fontSize(7).fillColor("#FFFFFF")
+                                .text(continued ? `${weekTitle ? weekTitle.split("  ·  ")[0] : "MEAL PLAN"} (continued)` : "MEAL / TIME", MARGIN + PAD + 2, y + 11, { width: LABEL_W - PAD * 2 - 2, lineBreak: false });
+                            days.forEach((d, i) => {
+                                const t = totalsLines(i);
+                                doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#FFFFFF").text(`DAY ${d}`, colX(i) + PAD, y + 6, { width: textW, align: "center", lineBreak: false });
+                                doc.font("Helvetica").fontSize(6.8).fillColor("#BFDBFE").text(t.kcal, colX(i) + PAD, y + 18, { width: textW, align: "center", lineBreak: false });
+                                if (i > 0) doc.moveTo(colX(i), y + 5).lineTo(colX(i), y + HEAD_H - 5).strokeColor("#3B5BA9").lineWidth(0.75).stroke();
+                            });
+                            y += HEAD_H;
+                        };
+
+                        // Height of a row of cells from their remaining foods, and how many of each fit in [room]
+                        const fit = (queues: Cell[][], notes: string[], room: number, forceOne: boolean) => {
+                            const take = queues.map((q, i) => {
+                                let used = PAD + (notes[i] ? timeNoteHeight() : 0);
+                                let n = 0;
+                                while (n < q.length && (used + q[n].height + PAD <= room || (forceOne && n === 0))) { used += q[n].height; n++; }
+                                return { n, used: used + PAD };
+                            });
+                            return take;
+                        };
+                        const drawRow = (row: { name: string; time: string }, queues: Cell[][], notes: string[], take: { n: number; used: number }[], continued: boolean, shade: boolean) => {
+                            const lines = labelLines(row, continued);
+                            const height = Math.ceil(Math.max(stackHeight(lines, LABEL_W - PAD * 2 - 2) + PAD * 2, ...take.map((t) => t.used), 22));
+                            doc.rect(MARGIN, y, CONTENT_WIDTH, height).fill(shade ? "#F8FAFC" : "#FFFFFF");
+                            drawStack(lines, MARGIN + PAD + 2, y + PAD, LABEL_W - PAD * 2 - 2);
+                            take.forEach((t, i) => {
+                                let cy = y + PAD;
+                                if (notes[i]) {
+                                    doc.font("Helvetica-Bold").fontSize(6.8).fillColor(SKY).text(notes[i], colX(i) + PAD, cy, { width: textW });
+                                    cy += timeNoteHeight();
+                                }
+                                for (const cell of queues[i].slice(0, t.n)) {
+                                    doc.font("Helvetica-Bold").fontSize(7.5).fillColor(INK).text(cell.food, colX(i) + PAD, cy, { width: textW });
+                                    cy = doc.y;
+                                    if (cell.detail) { doc.font("Helvetica").fontSize(6.8).fillColor(BODY).text(cell.detail, colX(i) + PAD, cy + 1, { width: textW }); cy = doc.y; }
+                                    if (cell.notes) { doc.font("Helvetica-Oblique").fontSize(6.5).fillColor(MUTED).text(cell.notes, colX(i) + PAD, cy + 1, { width: textW }); cy = doc.y; }
+                                    cy += 5;
+                                }
+                            });
+                            // Grid lines
+                            doc.moveTo(MARGIN, y + height).lineTo(MARGIN + CONTENT_WIDTH, y + height).strokeColor("#CBD5E1").lineWidth(0.75).stroke();
+                            for (let i = 0; i < days.length; i++) doc.moveTo(colX(i), y).lineTo(colX(i), y + height).strokeColor(LINE).lineWidth(0.5).stroke();
+                            y += height;
+                        };
+
+                        // Keep the week on one page when it fits on a fresh one
+                        const naturalRows = rows.map((row) => {
+                            const queues = days.map((d) => (row.byDay.get(d)?.items ?? []).map(measure));
+                            const notes = days.map((d) => { const s = row.byDay.get(d); return s?.time && s.time !== row.time ? s.time : ""; });
+                            const take = fit(queues, notes, Number.MAX_SAFE_INTEGER, true);
+                            const height = Math.max(stackHeight(labelLines(row, false), LABEL_W - PAD * 2 - 2) + PAD * 2, ...take.map((t) => t.used), 22);
+                            return { row, queues, notes, height };
+                        });
+                        const titleH = weekTitle ? 16 : 0;
+                        const footH = totalsHeight();
+                        const weekHeight = titleH + HEAD_H + naturalRows.reduce((h, r) => h + r.height, 0) + footH;
+                        // Start the week on a new page when it doesn't fit here but would on a fresh page, or when
+                        // fewer than two of its meals fit here (a lone row at the foot of a page is hard to follow).
+                        const firstRows = titleH + HEAD_H + naturalRows.slice(0, 2).reduce((h, r) => h + r.height, 0) + (naturalRows.length <= 2 ? footH : 0);
+                        if (y + weekHeight > FLOW_BOTTOM && (weekHeight <= FLOW_BOTTOM - PAGE_TOP || y + firstRows > FLOW_BOTTOM)) newPage();
+
+                        if (weekTitle) {
+                            doc.font("Helvetica-Bold").fontSize(9).fillColor(NAVY).text(weekTitle, MARGIN, y, { lineBreak: false });
+                            y += titleH;
+                        }
+                        gridHeader(false);
+
+                        naturalRows.forEach(({ row, queues, notes }, index) => {
+                            let continued = false;
+                            let remaining = queues.map((q) => [...q]);
+                            let rowNotes = notes;
+                            while (true) {
+                                const whole = fit(remaining, rowNotes, Number.MAX_SAFE_INTEGER, true);
+                                const wholeHeight = Math.max(stackHeight(labelLines(row, continued), LABEL_W - PAD * 2 - 2) + PAD * 2, ...whole.map((t) => t.used), 22);
+                                const freshRoom = FLOW_BOTTOM - (PAGE_TOP + HEAD_H);
+                                // The last meal keeps the day totals under it when they fit together on a page
+                                const isLast = index === naturalRows.length - 1;
+                                const withTotals = isLast && wholeHeight + footH <= freshRoom ? wholeHeight + footH : wholeHeight;
+                                if (y + withTotals > FLOW_BOTTOM) {
+                                    // Move the row to a new page, unless it is taller than a page (then it carries on)
+                                    const room = FLOW_BOTTOM - y;
+                                    if (withTotals <= freshRoom || room < 60) {
+                                        newPage();
+                                        gridHeader(true);
+                                    }
+                                }
+                                const room = FLOW_BOTTOM - y;
+                                const take = fit(remaining, rowNotes, room, true);
+                                drawRow(row, remaining, rowNotes, take, continued, index % 2 === 1);
+                                remaining = remaining.map((q, i) => q.slice(take[i].n));
+                                if (remaining.every((q) => q.length === 0)) break;
+                                newPage();
+                                gridHeader(true);
+                                continued = true;
+                                rowNotes = rowNotes.map(() => "");
+                            }
+                        });
+
+                        // Each day's totals
+                        if (y + footH > FLOW_BOTTOM) { newPage(); gridHeader(true); }
+                        doc.rect(MARGIN, y, CONTENT_WIDTH, footH).fill("#F1F5F9");
+                        doc.font("Helvetica-Bold").fontSize(7.5).fillColor(INK).text("Day total", MARGIN + PAD + 2, y + PAD, { width: LABEL_W - PAD * 2 - 2 });
+                        if (hasValue(t.calories)) doc.font("Helvetica").fontSize(6.8).fillColor(MUTED).text(`Target ${num(Math.round(t.calories!))} kcal`, MARGIN + PAD + 2, doc.y + 1, { width: LABEL_W - PAD * 2 - 2 });
+                        days.forEach((_, i) => {
+                            const lines = totalsLines(i);
+                            doc.font("Helvetica-Bold").fontSize(8).fillColor(lines.kcal === "No meals" ? MUTED : INK).text(lines.kcal, colX(i) + PAD, y + PAD, { width: textW, align: "center" });
+                            if (lines.macros) doc.font("Helvetica").fontSize(6.5).fillColor(BODY).text(lines.macros, colX(i) + PAD, y + PAD + 11, { width: textW, align: "center" });
+                            doc.moveTo(colX(i), y).lineTo(colX(i), y + footH).strokeColor("#CBD5E1").lineWidth(0.5).stroke();
+                        });
+                        y += footH + 14;
+                    }
                 }
 
                 /**
@@ -550,7 +786,7 @@ export class DietPlanPdfService {
                     { text: "PRESCRIBED BY", font: "Helvetica-Bold", size: 7.5, color: "#166534", align: "center" },
                     { text: doctorName, font: "Helvetica-Bold", size: 9, color: INK, gap: 3, align: "center" },
                     { text: `Reg No: ${reg}`, font: "Helvetica", size: 7, color: "#166534", gap: 2, align: "center" },
-                    { text: `Issued: ${pdfDate(data.plan.prescribedOn) || "NA"}`, font: "Helvetica-Oblique", size: 6.5, color: MUTED, gap: 2, align: "center" },
+                    { text: `Issued: ${pdfDate(data.plan.prescribedOn) || ""}`.trim(), font: "Helvetica-Oblique", size: 6.5, color: MUTED, gap: 2, align: "center" },
                 ];
                 const sigHeight = Math.max(56, Math.ceil(stackHeight(sigLines, sigWidth - 12) + 14));
                 if (y + sigHeight + 10 > FLOW_BOTTOM) newPage();
@@ -569,7 +805,7 @@ export class DietPlanPdfService {
                     doc.switchToPage(first + i);
                     const pageLine = `Page ${i + 1} of ${count}  |  Diet plan for ${patientName}  |  Official Electronic Health Record`;
                     doc.font("Helvetica").fontSize(7).fillColor(FAINT);
-                    const pageLineY = Math.min(794, PAGE_BOTTOM - 2 - doc.heightOfString(pageLine, { width: CONTENT_WIDTH }));
+                    const pageLineY = Math.min(PAGE_HEIGHT - 48, PAGE_BOTTOM - 2 - doc.heightOfString(pageLine, { width: CONTENT_WIDTH }));
                     doc.text(pageLine, MARGIN, pageLineY, { width: CONTENT_WIDTH, align: "center" });
                 }
                 doc.end();

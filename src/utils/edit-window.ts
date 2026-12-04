@@ -1,6 +1,10 @@
-// Prescriptions, medical records and diet plans can be changed for one hour after they are saved; after that they
+// Medical records and diet plans can be changed for one hour after they are saved; after that they
 // are part of the patient's record and stay as written. The web and the app hide Edit past the hour;
 // this refuses the change on the server too, for any client.
+// Prescriptions are not locked: they can be edited at any time, and each change is kept as a revision
+// ("Reviewed and Revised", see services/Prescriptions/prescription-revision.service.ts).
+// A diet plan's meal times can also be changed at any time (PATCH /diet/plans/:id/meal-times); the
+// rest of the plan keeps the one-hour window.
 import { AppDataSource } from "../config/database.js";
 
 export const EDIT_WINDOW_MINUTES = 60;

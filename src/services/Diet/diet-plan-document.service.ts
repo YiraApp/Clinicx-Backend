@@ -139,6 +139,7 @@ export class DietPlanDocumentService {
                 carbsG: positive(meal.CarbsG),
                 fatG: positive(meal.FatG),
                 notes: text(meal.Notes),
+                alternativeGroup: Number(meal.AlternativeGroup) > 0 ? Number(meal.AlternativeGroup) : null,
             };
         });
 
@@ -167,6 +168,10 @@ export class DietPlanDocumentService {
                 gender: text(patient?.Gender),
                 phoneNumber: text(patient?.PhoneNumber),
                 bloodGroup: text(patient?.BloodGroup),
+                // What the doctor prepared the plan for
+                heightCm: positive(plan.PatientHeightCm),
+                weightKg: positive(plan.PatientWeightKg),
+                allergies: text(plan.PatientAllergies),
             },
             plan: {
                 id: plan.Id,

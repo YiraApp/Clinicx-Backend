@@ -6,6 +6,7 @@ import { TreatmentPlan } from "../../models/Payments/treatment-plan.model.js";
 import { Payment } from "../../models/Payments/payment.model.js";
 import { v4 as uuidv4 } from "uuid";
 import { EntityManager, In } from "typeorm/index.js";
+import { consultationModeLabel } from "../../utils/consultation-mode.js";
 
 const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -736,6 +737,9 @@ export class AppointmentBillRepository {
                     id: rootAppt.Id,
                     date: rootAppt.AppointmentDate,
                     type: rootAppt.AppointmentType,
+                    // What the invoice prints for the visit: "In-Clinic" or "Online Consultation"
+                    consultationMode: consultationModeLabel(rootAppt),
+                    isTeleConsultation: Boolean(rootAppt.IsTeleConsultation),
                     reason: rootAppt.Reason,
                     status: rootAppt.Status,
                     providerName: rootAppt.Doctor
@@ -755,6 +759,8 @@ export class AppointmentBillRepository {
                         id: child.Id,
                         date: child.AppointmentDate,
                         type: child.AppointmentType,
+                        consultationMode: consultationModeLabel(child),
+                        isTeleConsultation: Boolean(child.IsTeleConsultation),
                         reason: child.Reason,
                         status: child.Status,
                         providerName: child.Doctor

@@ -371,6 +371,8 @@ export class ProfileShareService {
                         unit: clean(m.Unit),
                         calories: m.Calories ?? null,
                         notes: clean(m.Notes),
+                        // Same day, slot and group = alternatives ("Idli OR Dosa")
+                        orGroup: m.AlternativeGroup ?? null,
                     })),
             })),
             // Health Connect stores 0 for "not measured"; send those as missing.

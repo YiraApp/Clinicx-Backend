@@ -12,7 +12,7 @@ import {
     type DietMealPayload,
 } from "./diet-validation.js";
 
-const DIET_TYPES = ["Veg", "Non-Veg", "Eggetarian", "Vegan"];
+const DIET_TYPES = ["Veg", "Non-Veg", "Mixed", "Eggetarian", "Vegan", "Jain"];
 
 function doctorSummary(doctor?: { Id: string; FirstName?: string | null; LastName?: string | null } | null) {
     if (!doctor) return undefined;
@@ -205,7 +205,8 @@ export class DietTemplateService {
             CarbsG: m.carbsG ?? undefined,
             FatG: m.fatG ?? undefined,
             Notes: m.notes ?? undefined,
-            SortOrder: m.sortOrder ?? index
+            SortOrder: m.sortOrder ?? index,
+            AlternativeGroup: m.alternativeGroup ?? null
         }));
     }
 
@@ -357,7 +358,8 @@ export class DietTemplateService {
                 CarbsG: m.CarbsG,
                 FatG: m.FatG,
                 Notes: m.Notes,
-                SortOrder: m.SortOrder
+                SortOrder: m.SortOrder,
+                AlternativeGroup: m.AlternativeGroup ?? null
             })));
         }
 

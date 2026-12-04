@@ -23,6 +23,7 @@ mobileDietRouter.post("/my-plans/:planId/logs/photo", authMiddleware, upload.sin
 // Doctor Mobile Master Food & Template Endpoints (Optional auth so token attaches if present)
 mobileDietRouter.get("/foods", optionalAuthMiddleware, dietController.searchFoods.bind(dietController));
 mobileDietRouter.get("/foods/recommendations", optionalAuthMiddleware, dietController.getSlotRecommendations.bind(dietController));
+mobileDietRouter.get("/foods/recipe", optionalAuthMiddleware, dietController.getFoodRecipe.bind(dietController));
 mobileDietRouter.get("/templates", optionalAuthMiddleware, dietController.listTemplates.bind(dietController));
 mobileDietRouter.get("/templates/:id", optionalAuthMiddleware, dietController.getTemplateById.bind(dietController));
 // "Ask AI" about one food (patients and doctors)
@@ -38,9 +39,12 @@ mobileDietRouter.post("/assign", authMiddleware, dietController.assignPlan.bind(
 
 // Doctor: a patient's prescribed plans in the doctor's organization (the Diet tab)
 mobileDietRouter.get("/patients/:patientId/plans", authMiddleware, dietController.getPatientPlans.bind(dietController));
+mobileDietRouter.get("/patients/:patientId/basics", authMiddleware, dietController.getPatientBasics.bind(dietController));
+mobileDietRouter.get("/doctor/follow-ups", authMiddleware, dietController.getFollowUps.bind(dietController));
 mobileDietRouter.get("/doctor/plans/:id", authMiddleware, dietController.getPlanDetails.bind(dietController));
 mobileDietRouter.put("/doctor/plans/:id", authMiddleware, dietController.updatePlan.bind(dietController));
 mobileDietRouter.patch("/doctor/plans/:id/status", authMiddleware, dietController.updatePlanStatus.bind(dietController));
+mobileDietRouter.patch("/doctor/plans/:id/meal-times", authMiddleware, dietController.updateMealTimes.bind(dietController));
 mobileDietRouter.get("/doctor/plans/:id/pdf", authMiddleware, dietController.openPlanPdf.bind(dietController));
 mobileDietRouter.post("/doctor/plans/:id/pdf", authMiddleware, dietController.savePlanPdf.bind(dietController));
 

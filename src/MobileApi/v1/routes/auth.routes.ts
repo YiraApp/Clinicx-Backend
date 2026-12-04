@@ -112,6 +112,7 @@ authRouter.get("/prescriptions/patient/:patientId", authMiddleware, requirePatie
 authRouter.post("/prescriptions", authMiddleware, (req, res) => mobilePrescriptionController.addPrescription(req, res));
 authRouter.get("/prescriptions/:id/pdf", (req, res) => mobilePrescriptionController.getPrescriptionPdf(req, res));
 authRouter.put("/prescriptions/:id", authMiddleware, (req, res) => mobilePrescriptionController.updatePrescription(req, res));
+authRouter.get("/prescriptions/:id/revisions", authMiddleware, (req, res) => mobilePrescriptionController.getPrescriptionRevisions(req, res));
 authRouter.delete("/prescriptions/:id", authMiddleware, (req, res) => mobilePrescriptionController.deletePrescription(req, res));
 
 // Medical Documents

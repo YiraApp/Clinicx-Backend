@@ -1,4 +1,6 @@
 import { AppDataSource } from "../../config/database.js";
+import { mealGroupKey, sumRange } from "./diet-alternatives.js";
+import type { EntityManager } from "typeorm/index.js";
 import { PatientDietPlan } from "../../models/Diet/patient-diet-plan.model.js";
 import { PatientDietPlanMeal } from "../../models/Diet/patient-diet-plan-meal.model.js";
 import { PatientDietMealLog } from "../../models/Diet/patient-diet-meal-log.model.js";
@@ -6,7 +8,9 @@ import { DietTemplate } from "../../models/Diet/diet-template.model.js";
 import { pushNotificationService } from "../Notifications/push-notification.service.js";
 import {
     DietValidationError,
+    normalizeMealTime,
     optionalText,
+    validatePatientBasics,
     requireText,
     validateDateRange,
     validateMeals,
@@ -34,13 +38,13 @@ function withSafeDoctor<T extends { AssignedByDoctor?: any }>(plan: T): T {
 }
 
 /** "YYYY-MM-DD" for a date column value, which may come back as a Date or a string. */
-function dateOnly(value?: Date | string | null): string | null {
+export function dateOnly(value?: Date | string | null): string | null {
     if (!value) return null;
     if (typeof value === "string") return value.slice(0, 10);
     return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
 }
 
-function utcDay(date: string): number {
+export function utcDay(date: string): number {
     const [y, m, d] = date.split("-").map(Number);
     return Date.UTC(y, m - 1, d) / 86_400_000;
 }
@@ -51,7 +55,7 @@ function serverToday(): string {
 }
 
 /** Checks a "YYYY-MM-DD" date sent by the app. */
-function parseLogDate(value: unknown, label = "Date"): string {
+export function parseLogDate(value: unknown, label = "Date"): string {
     const text = typeof value === "string" ? value.trim() : "";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(utcDay(text)) || dateOnly(new Date(`${text}T00:00:00Z`)) !== text) {
         throw new DietValidationError(`${label} must be a valid date (YYYY-MM-DD).`);
@@ -60,7 +64,7 @@ function parseLogDate(value: unknown, label = "Date"): string {
 }
 
 /** Which day of the plan's rotation falls on [date]; null before the plan starts. */
-function rotationDayFor(plan: { StartDate: Date | string; TotalDays: number }, date: string): number | null {
+export function rotationDayFor(plan: { StartDate: Date | string; TotalDays: number }, date: string): number | null {
     const start = dateOnly(plan.StartDate);
     if (!start) return null;
     const diff = utcDay(date) - utcDay(start);
@@ -148,7 +152,8 @@ export class PatientDietPlanService {
                 carbsG: m.CarbsG,
                 fatG: m.FatG,
                 notes: m.Notes,
-                sortOrder: m.SortOrder
+                sortOrder: m.SortOrder,
+                alternativeGroup: m.AlternativeGroup
             })), Math.max(totalDays, template?.TotalDays || 1));
         }
         if (mealsToInsert.length === 0) {
@@ -176,6 +181,8 @@ export class PatientDietPlanService {
             DoctorNotes: optionalText(data.doctorNotes, "Doctor's notes", 4000),
             FoodsToAvoid: avoidJson,
             FoodsToPrefer: preferJson,
+            // The patient's height, weight and allergies the doctor prepared the plan for
+            ...validatePatientBasics(data),
             Status: "active"
         });
         return { newPlan, mealsToInsert, planName };
@@ -237,6 +244,7 @@ export class PatientDietPlanService {
             fatG?: number;
             notes?: string;
             sortOrder?: number;
+            alternativeGroup?: number | null;
         }>;
     }) {
         const { newPlan, mealsToInsert, planName } = await this.preparePlan(data);
@@ -330,6 +338,31 @@ export class PatientDietPlanService {
         return plan ? withSafeDoctor(plan) : null;
     }
 
+    /**
+     * Editing a plan re-creates its meals, with new ids. The patient's meal records are moved over to
+     * the new meal with the same day, slot and food, so what they ticked (and its photo) still shows
+     * for them and in the doctor's food tracking. Records whose food was removed stay as they are.
+     */
+    private async relinkMealLogs(manager: EntityManager, plan: PatientDietPlan, meals: PatientDietPlanMeal[]) {
+        const ids = new Set(meals.map(m => m.Id));
+        const logs = await manager.find(PatientDietMealLog, { where: { PlanId: plan.Id } });
+        const stale = logs.filter(l => !ids.has(l.PlanMealId));
+        if (!stale.length) return;
+        const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
+        // One record per meal and date (the table's unique key)
+        const taken = new Set(logs.filter(l => ids.has(l.PlanMealId)).map(l => `${l.PlanMealId}|${dateOnly(l.LogDate as any)}`));
+        for (const log of stale) {
+            const date = dateOnly(log.LogDate as any);
+            if (!date) continue;
+            const day = rotationDayFor(plan, date);
+            const match = meals.find(m => m.DayNumber === day && norm(m.MealSlot) === norm(log.MealSlot)
+                && norm(m.FoodName) === norm(log.FoodName) && !taken.has(`${m.Id}|${date}`));
+            if (!match) continue;
+            taken.add(`${match.Id}|${date}`);
+            await manager.update(PatientDietMealLog, { Id: log.Id }, { PlanMealId: match.Id });
+        }
+    }
+
     private toMealEntities(planId: number, meals: DietMealPayload[]) {
         return meals.map((m, index) => this.mealRepo.create({
             PlanId: planId,
@@ -347,7 +380,8 @@ export class PatientDietPlanService {
             CarbsG: m.carbsG ?? undefined,
             FatG: m.fatG ?? undefined,
             Notes: m.notes ?? undefined,
-            SortOrder: m.sortOrder ?? index
+            SortOrder: m.sortOrder ?? index,
+            AlternativeGroup: m.alternativeGroup ?? null
         }));
     }
 
@@ -384,6 +418,7 @@ export class PatientDietPlanService {
         if (data.doctorNotes !== undefined) existing.DoctorNotes = optionalText(data.doctorNotes, "Doctor's notes", 4000);
         if (data.foodsToAvoid !== undefined) existing.FoodsToAvoid = toJsonList(data.foodsToAvoid, "Foods to avoid");
         if (data.foodsToPrefer !== undefined) existing.FoodsToPrefer = toJsonList(data.foodsToPrefer, "Foods to prefer");
+        Object.assign(existing, validatePatientBasics(data));
         existing.UpdatedAt = new Date();
 
         const meals = data.meals !== undefined
@@ -394,7 +429,8 @@ export class PatientDietPlanService {
             await manager.save(existing);
             if (meals) {
                 await manager.delete(PatientDietPlanMeal, { PlanId: planId });
-                await manager.save(this.toMealEntities(planId, meals));
+                const saved = await manager.save(this.toMealEntities(planId, meals));
+                await this.relinkMealLogs(manager, existing, saved);
             }
         });
 
@@ -428,7 +464,8 @@ export class PatientDietPlanService {
         await AppDataSource.transaction(async (manager) => {
             await manager.save(existing);
             await manager.delete(PatientDietPlanMeal, { PlanId: planId });
-            await manager.save(this.toMealEntities(planId, meals));
+            const saved = await manager.save(this.toMealEntities(planId, meals));
+            await this.relinkMealLogs(manager, existing, saved);
         });
 
         return await this.getPlanDetailsForPatient(planId, patientId);
@@ -439,6 +476,25 @@ export class PatientDietPlanService {
         const plan = await this.getPlanDetails(planId);
         if (!plan || String(plan.PatientId).toLowerCase() !== String(patientId).toLowerCase()) return null;
         return plan;
+    }
+
+    /**
+     * Moves one meal to a new time: [mealSlot] on [dayNumber], or on every day of the plan when
+     * [dayNumber] is null. Only the time changes, never the foods. Returns the saved time and how many
+     * food rows moved (0 when the plan has no such meal).
+     */
+    async updateMealTime(planId: number, mealSlot: unknown, mealTime: unknown, dayNumber: number | null): Promise<{ mealTime: string; changed: number }> {
+        const slot = requireText(mealSlot, "Meal", 50);
+        const time = normalizeMealTime(mealTime);
+        const rows: any[] = await AppDataSource.query(
+            `UPDATE PatientDietPlanMeals SET MealTime = @0 WHERE PlanId = @1 AND MealSlot = @2 AND (@3 IS NULL OR DayNumber = @3);
+             SELECT @@ROWCOUNT AS Changed;`,
+            [time, planId, slot, dayNumber]
+        );
+        const changed = Number(rows?.[0]?.Changed ?? 0);
+        // India time, as every time the app writes (see the CreatedAt note on the model)
+        if (changed > 0) await AppDataSource.query("UPDATE PatientDietPlans SET UpdatedAt = @0 WHERE Id = @1", [new Date(), planId]);
+        return { mealTime: time, changed };
     }
 
     /**
@@ -543,22 +599,18 @@ export class PatientDietPlanService {
         const groupedMeals: Record<string, typeof meals> = {};
         slotsOrder.forEach(slot => { groupedMeals[slot] = []; });
 
-        let totalCalories = 0;
-        let totalProtein = 0;
-        let totalCarbs = 0;
-        let totalFat = 0;
-
         for (const m of meals) {
             if (!groupedMeals[m.MealSlot]) {
                 groupedMeals[m.MealSlot] = [];
             }
             groupedMeals[m.MealSlot].push(m);
-
-            totalCalories += m.Calories || 0;
-            totalProtein += m.ProteinG || 0;
-            totalCarbs += m.CarbsG || 0;
-            totalFat += m.FatG || 0;
         }
+        // With OR choices the day's totals are ranges; the plain totals give the upper end
+        const calories = sumRange(meals, m => m.Calories || 0, mealGroupKey);
+        const protein = sumRange(meals, m => m.ProteinG || 0, mealGroupKey);
+        const carbs = sumRange(meals, m => m.CarbsG || 0, mealGroupKey);
+        const fat = sumRange(meals, m => m.FatG || 0, mealGroupKey);
+        const round1 = (n: number) => Math.round(n * 10) / 10;
 
         return {
             hasActivePlan: true,
@@ -586,10 +638,14 @@ export class PatientDietPlanService {
                 canEdit: !!activePlan.CreatedByPatient
             },
             summary: {
-                totalCalories: Math.round(totalCalories),
-                totalProteinG: Math.round(totalProtein * 10) / 10,
-                totalCarbsG: Math.round(totalCarbs * 10) / 10,
-                totalFatG: Math.round(totalFat * 10) / 10
+                totalCalories: Math.round(calories.max),
+                totalProteinG: round1(protein.max),
+                totalCarbsG: round1(carbs.max),
+                totalFatG: round1(fat.max),
+                minCalories: Math.round(calories.min),
+                minProteinG: round1(protein.min),
+                minCarbsG: round1(carbs.min),
+                minFatG: round1(fat.min)
             },
             // Doctors can add their own slot names (e.g. "Snacks"); list those after the standard ones.
             slots: [...slotsOrder, ...Object.keys(groupedMeals).filter(slot => !slotsOrder.includes(slot))].map(slot => ({
@@ -902,6 +958,22 @@ export class PatientDietPlanService {
         log.UpdatedAt = new Date();
 
         const saved = await this.logRepo.save(log);
+
+        // An OR choice: eating one option means the others of its group weren't eaten that day
+        if (saved.IsEaten && meal.AlternativeGroup) {
+            const others = await this.mealRepo.find({
+                where: { PlanId: plan.Id, DayNumber: meal.DayNumber, MealSlot: meal.MealSlot, AlternativeGroup: meal.AlternativeGroup },
+                select: ["Id"],
+            });
+            const otherIds = others.map(o => o.Id).filter(id => id !== meal.Id);
+            if (otherIds.length) {
+                await this.logRepo.createQueryBuilder()
+                    .update()
+                    .set({ IsEaten: false, UpdatedAt: new Date() })
+                    .where("PlanMealId IN (:...otherIds) AND LogDate = :logDate AND IsEaten = 1", { otherIds, logDate })
+                    .execute();
+            }
+        }
         return this.toLogDto(saved);
     }
 

@@ -16,7 +16,9 @@ import { medicalDocumentRepository } from "../../../../repositories/Appointments
 import { PatientPrescription } from "../../../../models/Appointments/patient-prescription.model.js";
 import { normalizeLabTests } from "../../../../utils/prescription-lab-tests.utils.js";
 import { sortMedications } from "../../../../utils/prescription-medications.js";
-import { editLockMessage } from "../../../../utils/edit-window.js";
+import { Appointment } from "../../../../models/Appointments/appointment.model.js";
+import { blobPathOf, prescriptionRevisionService } from "../../../../services/Prescriptions/prescription-revision.service.js";
+import { consultationModeLabel } from "../../../../utils/consultation-mode.js";
 
 const normalizeMedication = (med: any) => {
     let durVal: number | undefined = undefined;
@@ -315,6 +317,19 @@ export async function renderPrescriptionPdf(prescription: any, overrides?: any, 
 
     const clinicalRecord = await clinicalRecordForPdf(prescription);
 
+    // The visit's consultation mode as the doctor chose it (online or in-clinic), not its billing type
+    let consultationMode: string | undefined;
+    const visitId = Number(prescription.AppointmentId) || 0;
+    if (visitId) {
+        const visit = await AppDataSource.getRepository(Appointment)
+            .findOne({ where: { Id: visitId }, select: ["Id", "IsTeleConsultation", "AppointmentType"] })
+            .catch((error: any) => {
+                console.warn("[Prescription] Visit for the PDF could not be read:", error?.message ?? error);
+                return null;
+            });
+        if (visit) consultationMode = consultationModeLabel(visit);
+    }
+
     const pdfBuffer = await prescriptionPdfService.generatePrescriptionPdf({
         kind: overrides?.kind === "medicalRecord" ? "medicalRecord" : "prescription",
         clinicalRecord,
@@ -348,6 +363,9 @@ export async function renderPrescriptionPdf(prescription: any, overrides?: any, 
             prescriptionNumber: prescription.PrescriptionNumber,
             date: prescription.CreatedAt || new Date(),
             appointmentId: prescription.AppointmentId && String(prescription.AppointmentId).trim() !== "0" ? String(prescription.AppointmentId).trim() : undefined,
+            consultationMode,
+            // A saved prescription that was edited prints "Reviewed and Revised" (a draft or preview has no id)
+            revision: prescription.Id ? await prescriptionRevisionService.latestRevision(String(prescription.Id)) : null,
             diagnoses,
             medications,
             labTests: draftLabTests ?? await prescriptionLabTestsForPdf(String(prescription.Id)),
@@ -356,6 +374,17 @@ export async function renderPrescriptionPdf(prescription: any, overrides?: any, 
     });
 
     return { pdfBuffer, patientId, doctorId, doctorName, patientFolder };
+}
+
+/**
+ * After an edit: draws the PDF again under the prescription's same link, so a link already shared
+ * opens the revised version. A prescription the patient added themselves (no doctor) keeps their own
+ * file. Returns the PDF link (unchanged when not redrawn).
+ */
+export async function refreshPrescriptionPdfAfterEdit(prescriptionId: string, body?: any): Promise<string> {
+    const [row] = await AppDataSource.query("SELECT DoctorId, PdfUrl FROM PatientPrescription WHERE Id = @0", [String(prescriptionId)]);
+    if (!row?.DoctorId) return row?.PdfUrl || "";
+    return uploadPrescriptionPdfToBlob(String(prescriptionId), body);
 }
 
 export async function uploadPrescriptionPdfToBlob(prescriptionId: string, overrides?: any): Promise<string> {
@@ -371,9 +400,14 @@ export async function uploadPrescriptionPdfToBlob(prescriptionId: string, overri
 
     const { pdfBuffer, patientId, doctorId, doctorName, patientFolder } = await renderPrescriptionPdf(prescription, overrides);
 
-    // 5. Upload to Azure Blob Storage
-    const blobPath = `${patientFolder}/prescriptions/Prescription_${prescription.Id}.pdf`;
-    const blobUrl = await blobService.uploadBuffer(pdfBuffer, blobPath, "application/pdf");
+    // 5. Upload to Azure Blob Storage, always under the same link: a prescription that already has its
+    // PDF keeps that exact path (even if the patient's name changed since), so links already shared
+    // open the current version. "no-cache" stops browsers showing an earlier version from their cache.
+    const existingPath = blobPathOf(prescription.PdfUrl);
+    const blobPath = existingPath && existingPath.endsWith(`/prescriptions/Prescription_${prescription.Id}.pdf`)
+        ? existingPath
+        : `${patientFolder}/prescriptions/Prescription_${prescription.Id}.pdf`;
+    const blobUrl = await blobService.uploadBuffer(pdfBuffer, blobPath, "application/pdf", { cacheControl: "no-cache" });
     console.log(`[Prescription] Uploaded PDF to Azure Blob: ${blobUrl}`);
 
     // 6. Update database with Azure Blob URL
@@ -474,7 +508,6 @@ export class MobilePrescriptionController {
             // If updating an existing prescription: update details and upload new PDF to Azure Blob
             if (existingPrescriptionId) {
                 const header = buildPrescriptionHeader(body);
-                await patientPrescriptionService.updatePrescription(String(existingPrescriptionId), header);
 
                 const isManualPrescription = Boolean(
                     body.isManual === true ||
@@ -482,10 +515,15 @@ export class MobilePrescriptionController {
                     body.type === "manual" ||
                     (!body.doctorId && !body.DoctorId && !header.DoctorId)
                 );
+                // A doctor's prescription keeps its own PDF link; only a patient's own upload brings its file.
+                if (!isManualPrescription) delete (header as any).PdfUrl;
+                await patientPrescriptionService.updatePrescription(String(existingPrescriptionId), header, prescriptionRevisionService.editorFrom(req));
+
+                // Drawn again after every edit, under the same link
                 let pdfUrl: string = body.pdfUrl || body.PdfUrl || "";
-                if (!isManualPrescription && (!pdfUrl || !pdfUrl.startsWith("http") || pdfUrl.includes("localhost") || pdfUrl.includes("192.168."))) {
+                if (!isManualPrescription) {
                     try {
-                        pdfUrl = await uploadPrescriptionPdfToBlob(String(existingPrescriptionId), body);
+                        pdfUrl = await refreshPrescriptionPdfAfterEdit(String(existingPrescriptionId), body);
                     } catch (uploadErr) {
                         console.error("[PrescriptionController] Failed to upload updated PDF to Azure Blob:", uploadErr);
                     }
@@ -621,25 +659,36 @@ export class MobilePrescriptionController {
             if (!id) {
                 return res.status(400).json(ApiResponse.error("Prescription ID is required"));
             }
-            const locked = await editLockMessage("prescription", String(id));
-            if (locked) return res.status(403).json(ApiResponse.error(locked));
-
+            // Prescriptions can be edited at any time (no edit window); each change is kept as a revision.
             const prescription = buildPrescriptionHeader(body);
-            await patientPrescriptionService.updatePrescription(String(id), prescription);
+            const isManualPrescription = Boolean(body.isManual === true || body.isPatientManual === true || body.type === "manual");
+            // A doctor's prescription keeps its own PDF link; only a patient's own upload brings its file.
+            if (!isManualPrescription) delete (prescription as any).PdfUrl;
+            const revision = await patientPrescriptionService.updatePrescription(String(id), prescription, prescriptionRevisionService.editorFrom(req));
 
-            // Generate and upload updated PDF directly to Azure Blob Storage
+            // Drawn again after every edit, under the same link (a patient's own upload keeps its file)
             let pdfUrl: string = body.pdfUrl || body.PdfUrl || "";
-            if (!pdfUrl || !pdfUrl.startsWith("http") || pdfUrl.includes("localhost") || pdfUrl.includes("192.168.")) {
-                try {
-                    pdfUrl = await uploadPrescriptionPdfToBlob(String(id), body);
-                } catch (uploadErr) {
-                    console.error("[PrescriptionController] Failed to upload updated PDF to Azure Blob:", uploadErr);
-                }
+            try {
+                pdfUrl = await refreshPrescriptionPdfAfterEdit(String(id), body);
+            } catch (uploadErr) {
+                console.error("[PrescriptionController] Failed to upload updated PDF to Azure Blob:", uploadErr);
             }
 
-            return res.json(ApiResponse.success({ id, pdfUrl }, "Prescription updated successfully"));
+            return res.json(ApiResponse.success({ id, pdfUrl, revision }, "Prescription updated successfully"));
         } catch (error: any) {
             console.error("Mobile Prescription Update Error:", error);
+            return res.status(500).json(ApiResponse.error(error.message));
+        }
+    }
+
+    /** Every revision of a prescription, newest first: when, who, and the version it replaced (with its PDF). */
+    async getPrescriptionRevisions(req: Request, res: Response) {
+        try {
+            const { id } = req.params;
+            if (!id) return res.status(400).json(ApiResponse.error("Prescription ID is required"));
+            return res.json(ApiResponse.success(await prescriptionRevisionService.listRevisions(String(id))));
+        } catch (error: any) {
+            console.error("Prescription revisions fetch error:", error);
             return res.status(500).json(ApiResponse.error(error.message));
         }
     }

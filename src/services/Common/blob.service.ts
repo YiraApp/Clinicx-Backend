@@ -117,17 +117,33 @@ export class BlobService {
     /**
      * Uploads a Buffer directly to a specific path.
      */
-    async uploadBuffer(buffer: Buffer, blobPath: string, contentType: string): Promise<string> {
+    /**
+     * [options.cacheControl] is for a file replaced in place under the same link (a revised
+     * prescription): "no-cache" makes browsers fetch the current version each time.
+     */
+    async uploadBuffer(buffer: Buffer, blobPath: string, contentType: string, options?: { cacheControl?: string }): Promise<string> {
         try {
             const blockBlobClient = this.containerClient.getBlockBlobClient(blobPath);
             await blockBlobClient.uploadData(buffer, {
-                blobHTTPHeaders: { blobContentType: contentType }
+                blobHTTPHeaders: { blobContentType: contentType, ...(options?.cacheControl ? { blobCacheControl: options.cacheControl } : {}) }
             });
             return blockBlobClient.url;
         } catch (error: any) {
             console.error("[Blob Service] Error uploading buffer:", error.message);
             throw new Error(`Failed to upload buffer to Azure: ${error.message}`);
         }
+    }
+
+    /** Copies a blob of this container to [destinationPath] (kept as it is) and returns the copy's URL. */
+    async copyBlob(sourcePath: string, destinationPath: string): Promise<string> {
+        const source = this.containerClient.getBlockBlobClient(sourcePath);
+        const properties = await source.getProperties();
+        const buffer = await source.downloadToBuffer();
+        const destination = this.containerClient.getBlockBlobClient(destinationPath);
+        await destination.uploadData(buffer, {
+            blobHTTPHeaders: { blobContentType: properties.contentType || "application/octet-stream" }
+        });
+        return destination.url;
     }
 
     /**

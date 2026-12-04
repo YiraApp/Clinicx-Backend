@@ -25,6 +25,8 @@ export interface DietMealPayload {
     fatG?: number | null;
     notes?: string | null;
     sortOrder?: number;
+    /** Foods of the same day and slot with the same group are alternatives: the patient eats one ("Idli OR Dosa"). */
+    alternativeGroup?: number | null;
 }
 
 function fail(message: string): never {
@@ -46,11 +48,59 @@ export function requireText(value: unknown, label: string, maxLength: number): s
     return text;
 }
 
+/**
+ * A meal time as the plans store it, "08:30 AM". Takes "8:30 am", "08:30 PM" or a 24-hour "20:30"
+ * (what a browser time field gives) and refuses anything else.
+ */
+export function normalizeMealTime(value: unknown): string {
+    const text = typeof value === "string" ? value.trim() : "";
+    const match = /^(\d{1,2})[:.](\d{2})\s*([AaPp][Mm])?$/.exec(text);
+    if (!match) fail("Meal time must look like 08:30 AM.");
+    let hour = Number(match[1]);
+    const minute = Number(match[2]);
+    const period = match[3]?.toUpperCase();
+    if (minute > 59) fail("Meal time must look like 08:30 AM.");
+    if (period) {
+        if (hour < 1 || hour > 12) fail("Meal time must look like 08:30 AM.");
+        if (period === "AM" && hour === 12) hour = 0;
+        if (period === "PM" && hour < 12) hour += 12;
+    } else if (hour > 23) {
+        fail("Meal time must look like 08:30 AM.");
+    }
+    const h12 = hour % 12 === 0 ? 12 : hour % 12;
+    return `${String(h12).padStart(2, "0")}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
+
 export function optionalText(value: unknown, label: string, maxLength: number): string | undefined {
     if (value === undefined || value === null) return undefined;
     const text = String(value).trim();
     if (text.length > maxLength) fail(`${label} must be ${maxLength} characters or fewer.`);
     return text || undefined;
+}
+
+/**
+ * The patient's height, weight and allergies a plan is prepared for; each optional. Only the fields
+ * present in [data] are returned, so an edit that leaves them out keeps what was saved; null/"" clears.
+ */
+export function validatePatientBasics(data: any): { PatientHeightCm?: number | null; PatientWeightKg?: number | null; PatientAllergies?: string | null } {
+    const out: { PatientHeightCm?: number | null; PatientWeightKg?: number | null; PatientAllergies?: string | null } = {};
+    const measure = (key: string, label: string, min: number, max: number) => {
+        if (!(key in (data ?? {}))) return undefined;
+        const value = data[key];
+        if (value === null || value === undefined || String(value).trim() === "") return null;
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < min || n > max) fail(`${label} must be between ${min} and ${max}.`);
+        return Math.round(n * 10) / 10;
+    };
+    const height = measure("patientHeightCm", "Height (cm)", 30, 250);
+    if (height !== undefined) out.PatientHeightCm = height;
+    const weight = measure("patientWeightKg", "Weight (kg)", 2, 350);
+    if (weight !== undefined) out.PatientWeightKg = weight;
+    if (data && "patientAllergies" in data) {
+        const raw = Array.isArray(data.patientAllergies) ? data.patientAllergies.join(", ") : data.patientAllergies;
+        out.PatientAllergies = optionalText(raw, "Allergies", 1000) ?? null;
+    }
+    return out;
 }
 
 export function validateTotalDays(value: unknown, fallback = 1): number {
@@ -108,7 +158,7 @@ export function validateMeals(meals: unknown, totalDays: number, { requireAtLeas
     if (requireAtLeastOne && meals.length === 0) fail("Add at least one food item to the plan.");
     if (meals.length > MAX_MEALS_PER_PLAN) fail(`A plan can have at most ${MAX_MEALS_PER_PLAN} food items.`);
 
-    return meals.map((raw: any, index: number) => {
+    const cleaned = meals.map((raw: any, index: number): DietMealPayload => {
         if (!raw || typeof raw !== "object") fail(`Food item ${index + 1} is invalid.`);
 
         const dayNumber = raw.dayNumber === undefined || raw.dayNumber === null ? 1 : Number(raw.dayNumber);
@@ -161,6 +211,30 @@ export function validateMeals(meals: unknown, totalDays: number, { requireAtLeas
             fatG,
             notes: optionalText(raw.notes, `${at}: note for "${foodName}"`, 500),
             sortOrder: Number.isInteger(raw.sortOrder) ? raw.sortOrder : index,
+            alternativeGroup: positiveGroup(raw.alternativeGroup),
         };
+    });
+    return dropLoneAlternatives(cleaned);
+}
+
+const positiveGroup = (value: unknown) => {
+    const n = Number(value);
+    return value !== null && value !== undefined && value !== "" && Number.isInteger(n) && n > 0 && n <= 10000 ? n : undefined;
+};
+
+/** The key of a food's OR group: alternatives share a day, a slot and a group number. */
+export const alternativeKey = (m: { dayNumber?: number; mealSlot: string; alternativeGroup?: number | null }) =>
+    m.alternativeGroup ? `${m.dayNumber ?? 1}|${m.mealSlot.trim().toLowerCase()}|${m.alternativeGroup}` : null;
+
+/** A group needs at least two foods to be a choice; a lone member becomes an ordinary food. */
+export function dropLoneAlternatives<T extends { dayNumber?: number; mealSlot: string; alternativeGroup?: number | null }>(meals: T[]): T[] {
+    const counts = new Map<string, number>();
+    for (const m of meals) {
+        const key = alternativeKey(m);
+        if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return meals.map(m => {
+        const key = alternativeKey(m);
+        return key && (counts.get(key) ?? 0) < 2 ? { ...m, alternativeGroup: undefined } : m;
     });
 }

@@ -298,6 +298,32 @@ export class MigrationService {
      * Columns for the medicine order on prescriptions and the clinical note in medical records.
      * Each statement runs on its own, so one failure doesn't skip the rest; all are no-ops once added.
      */
+    /**
+     * PrescriptionRevisions: one row per edit that changed a prescription, keeping the version it
+     * replaced (content as JSON and a copy of its PDF). See prescription-revision.service.ts.
+     */
+    static async ensurePrescriptionRevisions() {
+        try {
+            await AppDataSource.query(`
+                IF OBJECT_ID('PrescriptionRevisions') IS NULL
+                BEGIN
+                    CREATE TABLE PrescriptionRevisions (
+                        Id UNIQUEIDENTIFIER NOT NULL CONSTRAINT PK_PrescriptionRevisions PRIMARY KEY DEFAULT NEWID(),
+                        PrescriptionId UNIQUEIDENTIFIER NOT NULL,
+                        RevisionNumber INT NOT NULL,
+                        RevisedAt DATETIME NOT NULL,
+                        RevisedBy NVARCHAR(255) NULL,
+                        RevisedByUserId NVARCHAR(64) NULL,
+                        PreviousSnapshot NVARCHAR(MAX) NULL,
+                        PreviousPdfUrl NVARCHAR(MAX) NULL
+                    );
+                    CREATE UNIQUE INDEX UX_PrescriptionRevisions_Prescription ON PrescriptionRevisions (PrescriptionId, RevisionNumber);
+                END`);
+        } catch (error: any) {
+            console.error(`[Migration] PrescriptionRevisions: ${error.message}`);
+        }
+    }
+
     static async ensureClinicalColumns() {
         const columns: Array<[string, string, string]> = [
             ["PrescriptionMedication", "SortOrder", "INT NULL"],

@@ -10,6 +10,8 @@ router.post("/", patientPrescriptionController.addPrescription);
 router.post("/preview", (req, res) => patientPrescriptionController.previewPrescription(req, res));
 router.get("/:id/pdf", (req, res) => mobilePrescriptionController.getPrescriptionPdf(req, res));
 router.put("/:id", patientPrescriptionController.updatePrescription);
+// The prescription's revision history (each edit that changed it, with the version it replaced)
+router.get("/:id/revisions", (req, res) => patientPrescriptionController.getPrescriptionRevisions(req, res));
 router.get("/appointment/:appointmentId", patientPrescriptionController.getPrescriptionsByAppointment);
 router.get("/patient/:patientId", patientPrescriptionController.getPatientPrescriptions);
 router.delete("/:id", patientPrescriptionController.deletePrescription);

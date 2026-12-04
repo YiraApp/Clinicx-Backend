@@ -1,5 +1,6 @@
 import { AppDataSource } from "../../config/database.js";
 import { EXTRA_MASTER_FOODS, MASTER_FOOD_TAGS } from "./diet-food-catalog.js";
+import { foodRecipes, FOOD_RECIPES_SOURCE } from "./data/food-recipes.js";
 
 export class DietMigrationService {
     static async runMigrationsAndSeed() {
@@ -206,6 +207,31 @@ export class DietMigrationService {
                 END;
             `);
 
+            // Diet plan follow-up reminders sent to the prescribing doctor: one row per plan per day, so a
+            // reminder is never sent twice, even when two servers run the daily job on the same database
+            await AppDataSource.query(`
+                IF OBJECT_ID('DietPlanFollowUpReminders') IS NULL
+                BEGIN
+                    CREATE TABLE DietPlanFollowUpReminders (
+                        Id INT IDENTITY(1,1) PRIMARY KEY,
+                        PlanId INT NOT NULL,
+                        DoctorId UNIQUEIDENTIFIER NOT NULL,
+                        ReminderDate DATE NOT NULL,
+                        NotificationId NVARCHAR(64) NULL,
+                        CreatedAt DATETIME NOT NULL
+                    );
+                    CREATE UNIQUE INDEX UX_DietPlanFollowUpReminders_PlanDate ON DietPlanFollowUpReminders (PlanId, ReminderDate);
+                END;
+            `);
+
+            // The patient's height, weight and allergies the doctor prepared the plan for
+            await AppDataSource.query(`
+                IF COL_LENGTH('PatientDietPlans', 'PatientHeightCm') IS NULL
+                BEGIN
+                    ALTER TABLE PatientDietPlans ADD PatientHeightCm DECIMAL(5,1) NULL, PatientWeightKg DECIMAL(5,1) NULL, PatientAllergies NVARCHAR(1000) NULL;
+                END;
+            `);
+
             // What the patient ate each day (eaten tick and an optional photo)
             await AppDataSource.query(`
                 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PatientDietMealLogs')
@@ -229,11 +255,49 @@ export class DietMigrationService {
                 END;
             `);
 
+            // OR choices: foods of a slot with the same group number are alternatives ("Idli OR Dosa")
+            await AppDataSource.query(`
+                IF COL_LENGTH('PatientDietPlanMeals', 'AlternativeGroup') IS NULL
+                BEGIN
+                    ALTER TABLE PatientDietPlanMeals ADD AlternativeGroup INT NULL;
+                END;
+            `);
+            await AppDataSource.query(`
+                IF COL_LENGTH('DietTemplateMeals', 'AlternativeGroup') IS NULL
+                BEGIN
+                    ALTER TABLE DietTemplateMeals ADD AlternativeGroup INT NULL;
+                END;
+            `);
+
+            // How to make one serving of a food (ingredients, steps, tips), shown when a food is opened
+            await AppDataSource.query(`
+                IF OBJECT_ID('DietFoodRecipes') IS NULL
+                BEGIN
+                    CREATE TABLE DietFoodRecipes (
+                        Id INT IDENTITY(1,1) PRIMARY KEY,
+                        FoodItemId INT NOT NULL,
+                        RecipeName NVARCHAR(200) NOT NULL,
+                        PrepMinutes INT NULL,
+                        CookMinutes INT NULL,
+                        Ingredients NVARCHAR(MAX) NOT NULL,
+                        Steps NVARCHAR(MAX) NOT NULL,
+                        Tips NVARCHAR(1000) NULL,
+                        IsJainFriendly BIT NOT NULL CONSTRAINT DF_DietFoodRecipes_IsJainFriendly DEFAULT 0,
+                        Source NVARCHAR(30) NOT NULL,
+                        CreatedAt DATETIME NOT NULL CONSTRAINT DF_DietFoodRecipes_CreatedAt DEFAULT GETDATE(),
+                        UpdatedAt DATETIME NULL,
+                        CONSTRAINT FK_DietFoodRecipes_FoodItem FOREIGN KEY (FoodItemId) REFERENCES DietFoodItems(Id) ON DELETE CASCADE
+                    );
+                    CREATE UNIQUE INDEX UX_DietFoodRecipes_FoodItem ON DietFoodRecipes (FoodItemId);
+                END;
+            `);
+
             console.log("✅ [DietMigration] Tables & indexes verified.");
 
             // 6. Check and Seed Master Foods
             await this.seedMasterFoodData();
             await this.topUpMasterFoods();
+            await this.syncFoodRecipes();
 
             // 7. Check and Seed Starter Templates
             await this.seedStarterTemplates();
@@ -435,6 +499,63 @@ export class DietMigrationService {
             }
         } catch (error) {
             console.error("❌ [DietMigration] Error adding catalog foods:", error);
+        }
+    }
+
+    /**
+     * Copies the recipes in data/food-recipes.ts into DietFoodRecipes for the global foods they name:
+     * adds missing ones and updates seeded ones whose text changed, so correcting the file corrects
+     * the database on the next start. Recipes from any other source are left alone.
+     */
+    private static async syncFoodRecipes() {
+        try {
+            const rows: Array<{ FoodId: number; FoodName: string; RecipeId: number | null; Source: string | null; RecipeName: string | null; PrepMinutes: number | null; CookMinutes: number | null; Ingredients: string | null; Steps: string | null; Tips: string | null; IsJainFriendly: boolean | null }> = await AppDataSource.query(`
+                SELECT f.Id AS FoodId, f.Name AS FoodName, r.Id AS RecipeId, r.Source, r.RecipeName, r.PrepMinutes, r.CookMinutes,
+                       r.Ingredients, r.Steps, r.Tips, r.IsJainFriendly
+                FROM DietFoodItems f
+                LEFT JOIN DietFoodRecipes r ON r.FoodItemId = f.Id
+                WHERE f.OrganizationId IS NULL
+            `);
+            const byName = new Map(rows.map(r => [String(r.FoodName).trim().toLowerCase(), r]));
+
+            let added = 0, updated = 0;
+            for (const seed of foodRecipes) {
+                const row = byName.get(seed.food.trim().toLowerCase());
+                if (!row) continue;
+                const values = [
+                    seed.recipeName.slice(0, 200),
+                    seed.prepMinutes,
+                    seed.cookMinutes,
+                    JSON.stringify(seed.ingredients),
+                    JSON.stringify(seed.steps),
+                    seed.tips ? seed.tips.slice(0, 1000) : null,
+                    seed.jainFriendly ? 1 : 0,
+                ];
+                if (row.RecipeId == null) {
+                    await AppDataSource.query(`
+                        INSERT INTO DietFoodRecipes (FoodItemId, RecipeName, PrepMinutes, CookMinutes, Ingredients, Steps, Tips, IsJainFriendly, Source, CreatedAt)
+                        VALUES (@0, @1, @2, @3, @4, @5, @6, @7, @8, GETDATE())
+                    `, [row.FoodId, ...values, FOOD_RECIPES_SOURCE]);
+                    added++;
+                } else if (row.Source === FOOD_RECIPES_SOURCE) {
+                    const same = row.RecipeName === values[0] && row.PrepMinutes === values[1] && row.CookMinutes === values[2]
+                        && row.Ingredients === values[3] && row.Steps === values[4] && (row.Tips ?? null) === values[5]
+                        && (row.IsJainFriendly ? 1 : 0) === values[6];
+                    if (!same) {
+                        await AppDataSource.query(`
+                            UPDATE DietFoodRecipes SET RecipeName = @1, PrepMinutes = @2, CookMinutes = @3, Ingredients = @4, Steps = @5,
+                                Tips = @6, IsJainFriendly = @7, UpdatedAt = GETDATE()
+                            WHERE Id = @0
+                        `, [row.RecipeId, ...values]);
+                        updated++;
+                    }
+                }
+            }
+            if (added || updated) {
+                console.log(`✅ [DietMigration] Food recipes: ${added} added, ${updated} updated.`);
+            }
+        } catch (error) {
+            console.error("❌ [DietMigration] Error syncing food recipes:", error);
         }
     }
 

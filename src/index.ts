@@ -18,6 +18,7 @@ const startServer = async () => {
         await initializeDatabase();
         await MigrationService.ensureLogIndexes();
         await MigrationService.ensureClinicalColumns();
+        await MigrationService.ensurePrescriptionRevisions();
         await MigrationService.ensureAppVersionMenu();
         await DietMigrationService.runMigrationsAndSeed();
         await QuestionnaireMigrationService.run();
@@ -46,6 +47,11 @@ const startServer = async () => {
         // Start automated background slot generator scheduler (syncs rolling slots for active hospitals)
         const { hospitalSettingsService } = await import("./services/Organizations/hospital-settings.service.js");
         hospitalSettingsService.startDailySlotScheduler(6);
+
+        // Diet plan follow-up reminders for doctors (in-app only, no push): hourly, from 8 AM IST, once per
+        // plan per day. DIET_FOLLOWUP_REMINDERS=off turns them off.
+        const { dietFollowUpService } = await import("./services/Diet/diet-follow-up.service.js");
+        dietFollowUpService.startScheduler();
 
         // Start automated push notification campaign scheduler (checks every 60s for scheduled & recurring notifications)
         // const { pushCampaignService } = await import("./services/Notifications/push-campaign.service.js");

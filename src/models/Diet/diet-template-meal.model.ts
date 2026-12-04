@@ -63,6 +63,10 @@ export class DietTemplateMeal {
     @Column({ type: "int", default: 0 })
     SortOrder: number;
 
+    /** Foods of the same day and slot with the same group are alternatives ("Idli OR Dosa"); null = an ordinary food. */
+    @Column({ type: "int", nullable: true })
+    AlternativeGroup?: number | null;
+
     @Column({ type: "datetime", default: () => "GETDATE()" })
     CreatedAt: Date;
 }

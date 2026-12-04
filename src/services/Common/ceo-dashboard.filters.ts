@@ -60,7 +60,12 @@ export const daysBetween = (from: string, to: string): number => Math.round((toD
 /** Today's date in India (the dashboard's reporting time zone). */
 export const todayInIndia = (now: Date = new Date()): string => toIso(new Date(now.getTime() + 330 * 60_000));
 
-const isRealDate = (iso: string) => ISO_DATE.test(iso) && toIso(toDate(iso)) === iso;
+/** A YYYY-MM-DD date that exists: month 13 or day 32 is an invalid Date (toISOString would throw), 30 Feb rolls over. */
+const isRealDate = (iso: string) => {
+    if (!ISO_DATE.test(iso)) return false;
+    const date = toDate(iso);
+    return !Number.isNaN(date.getTime()) && toIso(date) === iso;
+};
 
 /** Start of the bucket holding `iso`: the day, the Monday of its week, or the 1st of its month. */
 export function bucketStart(iso: string, granularity: Granularity): string {

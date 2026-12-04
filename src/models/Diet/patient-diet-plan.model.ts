@@ -118,4 +118,14 @@ export class PatientDietPlan {
     /** The patient made this plan for themselves; AssignedByDoctorId is then the patient. */
     @Column({ type: "bit", default: 0 })
     CreatedByPatient: boolean;
+
+    // What the doctor prepared the plan for (a snapshot; the patient's profile and records are not changed)
+    @Column({ type: "decimal", precision: 5, scale: 1, nullable: true, transformer: { to: (v?: number | null) => v, from: (v: unknown) => (v === null || v === undefined ? null : Number(v)) } })
+    PatientHeightCm?: number | null;
+
+    @Column({ type: "decimal", precision: 5, scale: 1, nullable: true, transformer: { to: (v?: number | null) => v, from: (v: unknown) => (v === null || v === undefined ? null : Number(v)) } })
+    PatientWeightKg?: number | null;
+
+    @Column({ type: "nvarchar", length: 1000, nullable: true })
+    PatientAllergies?: string | null;
 }

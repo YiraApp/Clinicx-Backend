@@ -6,6 +6,9 @@ import { patientAccessConsentService } from "../../MobileApi/v1/services/consent
 import { DietFoodImagesService } from "../../services/Diet/diet-food-images.service.js";
 import { DietValidationError } from "../../services/Diet/diet-validation.js";
 import { dietPlanDocumentService } from "../../services/Diet/diet-plan-document.service.js";
+import { dietFollowUpService } from "../../services/Diet/diet-follow-up.service.js";
+import { dietFoodRecipeService } from "../../services/Diet/diet-food-recipe.service.js";
+import { dietTrackingService } from "../../services/Diet/diet-tracking.service.js";
 import { sendPdf } from "../../utils/send-pdf.js";
 import { editLockMessage } from "../../utils/edit-window.js";
 import { AppDataSource } from "../../config/database.js";
@@ -139,6 +142,18 @@ export class DietController {
         } catch (error: any) {
             console.error("Error in searchFoods:", error);
             res.status(500).json({ error: error.message || "Failed to search food items." });
+        }
+    }
+
+    /** GET /foods/recipe?foodItemId=&name= : a food's details and recipe (the name is used for foods typed into a plan by hand) */
+    async getFoodRecipe(req: Request, res: Response) {
+        try {
+            const { foodItemId, name } = req.query;
+            if (!foodItemId && !name) return res.status(400).json({ error: "Give a food id or name." });
+            res.json(await dietFoodRecipeService.forFood({ foodItemId, name, organizationId: getOrganizationId(req) ?? null }));
+        } catch (error: any) {
+            console.error("Error in getFoodRecipe:", error);
+            res.status(500).json({ error: "Failed to load the recipe." });
         }
     }
 
@@ -430,6 +445,35 @@ export class DietController {
         }
     }
 
+    /**
+     * GET /plans/:id/tracking?from=&to= : what the patient recorded eating, day by day (meals, eaten or
+     * not, photos), for the doctor. Who may see it is the same as for the plan itself.
+     */
+    async getPlanTracking(req: Request, res: Response) {
+        try {
+            const id = parseInt(String(req.params.id), 10);
+            if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid plan id." });
+            let plan: any;
+            if (req.query.scope === "all") {
+                plan = await patientDietPlanService.getPlanDetails(id);
+                if (!plan) return res.status(404).json({ error: "Diet plan not found." });
+                if (!(await this.canSeeFullHistory(req, String(plan.PatientId)))) {
+                    return res.status(403).json({ error: "The patient hasn't given you access to their full records.", code: "CONSENT_REQUIRED" });
+                }
+            } else {
+                plan = await patientDietPlanService.getPlanDetails(id, getOrganizationId(req));
+                if (!plan || plan.CreatedByPatient || !(await canSeePlan(await planAccess(req, String(plan.PatientId)), plan))) {
+                    return res.status(404).json({ error: "Diet plan not found." });
+                }
+            }
+            res.json(await dietTrackingService.forPlan(plan, req.query.from, req.query.to));
+        } catch (error: any) {
+            if (error instanceof DietValidationError) return res.status(400).json({ error: error.message });
+            console.error("Error in getPlanTracking:", error);
+            res.status(500).json({ error: "Failed to load the food tracking." });
+        }
+    }
+
     async updatePlan(req: Request, res: Response) {
         try {
             const organizationId = getOrganizationId(req);
@@ -453,6 +497,134 @@ export class DietController {
             res.json(document ? { ...updated, PdfUrl: document.url, DocumentId: document.documentId } : updated);
         } catch (error: any) {
             sendError(res, error, "Failed to update diet plan.", "updatePlan");
+        }
+    }
+
+    /**
+     * GET /follow-ups: the signed-in doctor's prescribed diet plans that end soon and are due a follow-up
+     * today (the dashboard's reminder list): 1-3 day plans on their last day, 4-6 day plans on their last
+     * 2 days, longer ones on their last 3 days.
+     */
+    async getFollowUps(req: Request, res: Response) {
+        try {
+            const me = await workingAccountId(req);
+            if (!me) return res.status(401).json({ error: "Sign in again to see your follow-ups." });
+            res.json(await dietFollowUpService.dueFollowUps({ doctorId: me }));
+        } catch (error: any) {
+            sendError(res, error, "Failed to load the diet plan follow-ups.", "getFollowUps");
+        }
+    }
+
+    /**
+     * GET /patients/:patientId/basics: the patient's height, weight and allergies as already recorded,
+     * to prefill a new diet plan: the latest visit record that has them, else the profile (height and
+     * weight) or the registration form (allergies). Also age and gender, for the calorie suggestion.
+     * For doctors and staff who work with this patient (as for prescribing).
+     */
+    async getPatientBasics(req: Request, res: Response) {
+        try {
+            const patientId = String(req.params.patientId ?? "").trim();
+            if (!patientId) return res.status(400).json({ error: "PatientId is required." });
+            const access = await planAccess(req, patientId);
+            if (!(access.me && access.staff && access.related)) {
+                return res.status(403).json({ error: "You can only see details of your own patients." });
+            }
+            const measure = (raw: unknown, min: number, max: number) => {
+                const n = parseFloat(String(raw ?? "").replace(",", "."));
+                return Number.isFinite(n) && n >= min && n <= max ? Math.round(n * 10) / 10 : null;
+            };
+            const records: any[] = await AppDataSource.query(
+                `SELECT TOP 20 Height, Weight, Allergies, COALESCE(UpdatedAt, CreatedAt) AS At
+                 FROM PatientMedicalRecord
+                 WHERE PatientId = @0 AND ISNULL(Status, '') <> 'Deleted'
+                   AND (ISNULL(Height, '') <> '' OR ISNULL(Weight, '') <> '' OR ISNULL(Allergies, '') <> '')
+                 ORDER BY COALESCE(UpdatedAt, CreatedAt) DESC`,
+                [patientId]
+            ).catch(() => []);
+            const [user]: any[] = await AppDataSource.query("SELECT Height, Weight, DateOfBirth, Gender FROM Users WHERE Id = @0", [patientId]).catch(() => []);
+            const [registration]: any[] = await AppDataSource.query(
+                "SELECT TOP 1 Allergies FROM PatientRegistrations WHERE UserId = @0 AND IsDeleted = 0 AND ISNULL(Allergies, '') <> '' ORDER BY Id DESC",
+                [patientId]
+            ).catch(() => []);
+
+            const fromRecord = (pick: (r: any) => unknown, min: number, max: number) => {
+                for (const r of records) {
+                    const v = measure(pick(r), min, max);
+                    if (v !== null) return { value: v, source: "record", date: r.At };
+                }
+                return null;
+            };
+            const height = fromRecord((r) => r.Height, 30, 250) ?? (measure(user?.Height, 30, 250) !== null ? { value: measure(user?.Height, 30, 250), source: "profile", date: null } : null);
+            const weight = fromRecord((r) => r.Weight, 2, 350) ?? (measure(user?.Weight, 2, 350) !== null ? { value: measure(user?.Weight, 2, 350), source: "profile", date: null } : null);
+            const recordAllergy = records.find((r) => String(r.Allergies ?? "").trim());
+            const allergies = recordAllergy
+                ? { value: String(recordAllergy.Allergies).trim(), source: "record", date: recordAllergy.At }
+                : registration?.Allergies ? { value: String(registration.Allergies).trim(), source: "registration", date: null } : null;
+
+            let age: number | null = null;
+            if (user?.DateOfBirth) {
+                const dob = new Date(user.DateOfBirth);
+                if (!Number.isNaN(dob.getTime())) {
+                    const now = new Date();
+                    age = now.getFullYear() - dob.getFullYear() - (now < new Date(now.getFullYear(), dob.getMonth(), dob.getDate()) ? 1 : 0);
+                    if (age < 0 || age > 120) age = null;
+                }
+            }
+            res.json({
+                heightCm: height?.value ?? null,
+                weightKg: weight?.value ?? null,
+                allergies: allergies?.value ?? null,
+                age,
+                gender: user?.Gender ? String(user.Gender).trim() : null,
+                sources: {
+                    height: height ? { from: height.source, date: height.date } : null,
+                    weight: weight ? { from: weight.source, date: weight.date } : null,
+                    allergies: allergies ? { from: allergies.source, date: allergies.date } : null,
+                },
+            });
+        } catch (error: any) {
+            sendError(res, error, "Failed to load the patient's details.", "getPatientBasics");
+        }
+    }
+
+    /**
+     * PATCH /plans/:id/meal-times: moves one meal to a new time, on one day ({ dayNumber }) or every day
+     * ({ allDays: true }). Body: { mealSlot, mealTime }. Only the time changes, so the prescribing doctor
+     * (or their hospital's staff) may do this whenever needed, also after the hour in which the rest of the
+     * plan can be edited. The patient's app shows the new time and the PDF in their documents follows.
+     */
+    async updateMealTimes(req: Request, res: Response) {
+        try {
+            const id = parseInt(String(req.params.id), 10);
+            if (!Number.isInteger(id)) return res.status(400).json({ error: "Invalid plan id." });
+            const current = await patientDietPlanService.getPlanDetails(id);
+            if (!current) return res.status(404).json({ error: "Diet plan not found." });
+            if (!(await canManagePlan(await planAccess(req, String(current.PatientId)), current))) {
+                return res.status(403).json({ error: "Only the doctor who prescribed this plan, or their hospital's staff, can change it." });
+            }
+            const status = String(current.Status || "").toLowerCase();
+            const ended = current.EndDate ? new Date(current.EndDate).setHours(23, 59, 59, 999) < Date.now() : false;
+            if (!(status === "active" || status === "paused") || ended) {
+                return res.status(400).json({ error: "This plan has ended, so its meal times can't be changed." });
+            }
+
+            const allDays = req.body?.allDays === true;
+            let dayNumber: number | null = null;
+            if (!allDays) {
+                dayNumber = Number(req.body?.dayNumber);
+                const days = Math.max(1, Number(current.TotalDays) || 1);
+                if (!Number.isInteger(dayNumber) || dayNumber < 1 || dayNumber > days) {
+                    return res.status(400).json({ error: `Day must be between 1 and ${days}.` });
+                }
+            }
+
+            const result = await patientDietPlanService.updateMealTime(id, req.body?.mealSlot, req.body?.mealTime, dayNumber);
+            if (result.changed === 0) return res.status(404).json({ error: "That meal isn't in this plan." });
+            // The PDF in the patient's documents follows the plan.
+            const document = await dietPlanDocumentService.saveToDocumentsQuietly(id);
+            res.json({ ...result, PdfUrl: document?.url, DocumentId: document?.documentId });
+        } catch (error: any) {
+            sendError(res, error, "Failed to change the meal time.", "updateMealTimes");
         }
     }
 

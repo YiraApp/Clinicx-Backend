@@ -19,6 +19,8 @@ import {
  * - Onboarded: a UserRoles row (not soft-deleted). A user's onboarding date for a role is their
  *   earliest in-scope UserRoles.CreatedAt for it, so a hospital filter means "onboarded there".
  * - Active: the grant (UserRoles.Status) and the user (Users.Status) are both active.
+ * - Providers: people with the Provider role, active as above, in every provider number; the
+ *   specialty comes from their doctor profile (HealthcareProviders).
  * - Diagnoses: doctor-recorded ones from PrescriptionDiagnosis, PatientMedicalRecord.Diagnosis
  *   (comma separated; vitals records excluded) and DischargeSummaries.Diagnoses (JSON).
  * - Location filters match the hospital's address; few users have an address of their own.
@@ -29,6 +31,8 @@ import {
  */
 
 const TODAY_IN_INDIA = "CAST(DATEADD(MINUTE, 330, GETUTCDATE()) AS date)";
+/** Specialty label for a provider with no doctor profile. */
+export const NO_PROFILE = "No doctor profile";
 const MAX_LENGTH = 65535; // node-mssql's MAX: declares nvarchar(max)
 
 /** Placeholders, fixed for every query (unused ones are harmless). */
@@ -246,12 +250,17 @@ export interface CeoDashboardSummary {
     roles: RoleRow[];
     onboardingTrend: TrendPoint[];
     demographics: { gender: SliceRow[]; ageBand: SliceRow[] };
-    providers: { total: number; active: number; inactive: number; consulting: number; bySpecialty: ProviderSlice[]; byHospital: ProviderSlice[] };
+    /** People with the Provider role in scope; `withoutProfile` have no doctor profile at all. */
+    providers: { total: number; active: number; inactive: number; consulting: number; withoutProfile: number; bySpecialty: ProviderSlice[]; byHospital: ProviderSlice[] };
     appointments: {
         total: number; previousTotal: number; completed: number; cancelled: number; open: number; teleconsults: number;
         trend: AppointmentPoint[]; byStatus: { status: string; count: number }[];
     };
-    entities: { hospitals: number; newHospitals: number; organizations: number; newOrganizations: number };
+    /** As of today (not deleted); "active" = switched on; "new" = created in the period. */
+    entities: {
+        hospitals: number; activeHospitals: number; newHospitals: number;
+        organizations: number; activeOrganizations: number; newOrganizations: number;
+    };
     /**
      * Every account, as User Management counts them (not deleted, with or without a role), and why
      * some are not "onboarded" here. Platform-wide: filters do not apply.
@@ -260,6 +269,8 @@ export interface CeoDashboardSummary {
     hospitals: PlaceRow[];
     organizations: PlaceRow[];
     diagnoses: { diagnosedPatients: number; mentions: number; top: DiagnosisRow[] };
+    /** When the numbers were read from the database (ISO, UTC). */
+    generatedAt: string;
 }
 
 export interface CeoDashboardFilterOptions {
@@ -356,6 +367,7 @@ class CeoDashboardService {
             hospitals,
             organizations,
             diagnoses,
+            generatedAt: new Date().toISOString(),
         };
     }
 
@@ -479,22 +491,38 @@ class CeoDashboardService {
         });
     }
 
-    /** Provider profiles: totals, by specialty and by hospital. Role and disease filters do not apply. */
+    /**
+     * Providers: people with the Provider role (a non-deleted UserRoles row), by specialty and by
+     * hospital. "Active" is the same as everywhere else on the page (role and account both on), so
+     * the tile, the role table, these charts and the hospital table agree. The specialty comes from
+     * the doctor profile at the role's hospital (any of their profiles if none is there).
+     * Role and disease filters do not apply.
+     */
     private async providerStats(q: Request): Promise<CeoDashboardSummary["providers"]> {
         const rows = await q.run(`
             WITH P AS (
-                SELECT hp.UserId, hp.HospitalId, h.Name AS HospitalName, o.Name AS OrganizationName,
-                       COALESCE(NULLIF(LTRIM(RTRIM(hp.Specialty)), ''), 'Unspecified') AS Specialty,
-                       CASE WHEN hp.Status = 1 AND u.Status = 1 THEN 1 ELSE 0 END AS IsActive
-                FROM HealthcareProviders hp
-                INNER JOIN Users u ON u.Id = hp.UserId
-                LEFT JOIN Hospitals h ON h.Id = hp.HospitalId
-                LEFT JOIN Organizations o ON o.Id = h.OrganizationId
+                SELECT ur.UserId, ur.HospitalId, h.Name AS HospitalName, o.Name AS OrganizationName,
+                       -- With a specialty filter every provider in scope has that specialty.
+                       COALESCE(${P.specialty}, sp.Specialty, '${NO_PROFILE}') AS Specialty,
+                       CASE WHEN ur.Status = 1 AND u.Status = 1 THEN 1 ELSE 0 END AS IsActive,
+                       CASE WHEN EXISTS (SELECT 1 FROM HealthcareProviders hx WHERE hx.UserId = ur.UserId AND hx.IsDeleted = 0) THEN 1 ELSE 0 END AS HasProfile
+                FROM UserRoles ur
+                INNER JOIN Roles r ON r.Id = ur.RoleId AND r.RoleName = 'Provider'
+                INNER JOIN Users u ON u.Id = ur.UserId
+                LEFT JOIN Hospitals h ON h.Id = ur.HospitalId
+                LEFT JOIN Organizations o ON o.Id = COALESCE(h.OrganizationId, ur.OrganizationId)
                 ${person("u", "pp")}
-                WHERE hp.IsDeleted = 0 AND u.IsDeleted = 0
-                  AND (${P.organizationId} IS NULL OR h.OrganizationId = ${P.organizationId})
-                  AND (${P.hospitalId} IS NULL OR hp.HospitalId = ${P.hospitalId})
-                  AND (${P.specialty} IS NULL OR LTRIM(RTRIM(hp.Specialty)) = ${P.specialty})
+                OUTER APPLY (
+                    SELECT DISTINCT COALESCE(NULLIF(LTRIM(RTRIM(hp.Specialty)), ''), 'Unspecified') AS Specialty
+                    FROM HealthcareProviders hp
+                    WHERE hp.UserId = ur.UserId AND hp.IsDeleted = 0
+                      AND (hp.HospitalId = ur.HospitalId
+                           OR NOT EXISTS (SELECT 1 FROM HealthcareProviders hs WHERE hs.UserId = ur.UserId AND hs.HospitalId = ur.HospitalId AND hs.IsDeleted = 0))
+                ) sp
+                WHERE ur.IsDeleted = 0 AND u.IsDeleted = 0
+                  AND (${P.organizationId} IS NULL OR ur.OrganizationId = ${P.organizationId})
+                  AND (${P.hospitalId} IS NULL OR ur.HospitalId = ${P.hospitalId})
+                  AND ${providerSpecialty("ur.UserId")}
                   ${personConditions("pp")}
                   ${locationConditions("h")}
             ),
@@ -512,7 +540,8 @@ class CeoDashboardService {
                    MIN(OrganizationName) AS Extra,
                    COUNT(DISTINCT UserId) AS Providers,
                    COUNT(DISTINCT CASE WHEN IsActive = 1 THEN UserId END) AS Active,
-                   COUNT(DISTINCT CASE WHEN Consulting = 1 THEN UserId END) AS Consulting
+                   COUNT(DISTINCT CASE WHEN Consulting = 1 THEN UserId END) AS Consulting,
+                   COUNT(DISTINCT CASE WHEN HasProfile = 0 THEN UserId END) AS WithoutProfile
             FROM PX
             GROUP BY GROUPING SETS ((), (Specialty), (HospitalId))`);
         const total = rows.find((r) => r.Dim === "total");
@@ -526,7 +555,7 @@ class CeoDashboardService {
                 active: num(r.Active),
                 consulting: num(r.Consulting),
             }))
-            .sort((a, b) => b.providers - a.providers || a.label.localeCompare(b.label));
+            .sort((a, b) => b.active - a.active || b.providers - a.providers || a.label.localeCompare(b.label));
         const providers = num(total?.Providers);
         const active = num(total?.Active);
         return {
@@ -534,6 +563,7 @@ class CeoDashboardService {
             active,
             inactive: providers - active,
             consulting: num(total?.Consulting),
+            withoutProfile: num(total?.WithoutProfile),
             bySpecialty: slices("specialty"),
             byHospital: slices("hospital").slice(0, 25),
         };
@@ -665,7 +695,7 @@ class CeoDashboardService {
         }));
     }
 
-    /** Hospitals and organisations on the platform, and how many were added in the period. */
+    /** Hospitals and organisations on the platform, how many are switched on, and how many were added in the period. */
     private async entityCounts(q: Request): Promise<CeoDashboardSummary["entities"]> {
         const hospitalWhere = `ISNULL(h.IsDeleted, 0) = 0
             AND (${P.organizationId} IS NULL OR h.OrganizationId = ${P.organizationId})
@@ -676,13 +706,17 @@ class CeoDashboardService {
         const row = (await q.run(`
             SELECT
                 (SELECT COUNT(*) FROM Hospitals h WHERE ${hospitalWhere}) AS Hospitals,
+                (SELECT COUNT(*) FROM Hospitals h WHERE ${hospitalWhere} AND h.Status = 1) AS ActiveHospitals,
                 (SELECT COUNT(*) FROM Hospitals h WHERE ${hospitalWhere} AND ${inPeriod("h.CreatedAt")}) AS NewHospitals,
                 (SELECT COUNT(*) FROM Organizations o WHERE ${orgWhere}) AS Organizations,
+                (SELECT COUNT(*) FROM Organizations o WHERE ${orgWhere} AND o.Status = 1) AS ActiveOrganizations,
                 (SELECT COUNT(*) FROM Organizations o WHERE ${orgWhere} AND ${inPeriod("o.CreatedAt")}) AS NewOrganizations`))[0] ?? {};
         return {
             hospitals: num(row.Hospitals),
+            activeHospitals: num(row.ActiveHospitals),
             newHospitals: num(row.NewHospitals),
             organizations: num(row.Organizations),
+            activeOrganizations: num(row.ActiveOrganizations),
             newOrganizations: num(row.NewOrganizations),
         };
     }

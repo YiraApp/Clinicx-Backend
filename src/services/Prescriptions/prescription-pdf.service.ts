@@ -42,6 +42,10 @@ export interface PrescriptionPdfInput {
         prescriptionNumber?: number | string;
         date?: Date | string;
         appointmentId?: string;
+        /** "In-Clinic" or "Online Consultation", from the visit; left out when there is no visit. */
+        consultationMode?: string;
+        /** Set once the prescription has been edited: printed as "Reviewed and Revised" with when and by whom. */
+        revision?: { number: number; revisedAt: Date | string; revisedBy?: string | null } | null;
         diagnoses?: string[];
         medications: Array<{
             name: string;
@@ -286,8 +290,8 @@ export class PrescriptionPdfService {
                 const badgeWidth = 120;
                 const headerTextWidth = contentWidth - logoSlot - 10 - badgeWidth - 8;
 
-                // Hospital Name (Real Only, NA if not available)
-                const hospName = (data.hospital.name && data.hospital.name.trim()) ? data.hospital.name.trim() : "NA";
+                // Hospital Name (Real Only, blank if not available: nothing missing is printed as "NA")
+                const hospName = (data.hospital.name && data.hospital.name.trim()) ? data.hospital.name.trim() : "";
                 doc.fontSize(15)
                    .fillColor("#1E3A8A")
                    .font("Helvetica-Bold")
@@ -300,18 +304,18 @@ export class PrescriptionPdfService {
                     data.hospital.state ? `${data.hospital.state} - ${data.hospital.pincode || ""}` : data.hospital.pincode
                 ].filter(Boolean).map(s => String(s).trim()).filter(s => s.length > 0);
 
-                const fullAddress = addressParts.length > 0 ? addressParts.join(", ") : "Address: NA";
+                const fullAddress = addressParts.length > 0 ? addressParts.join(", ") : "";
 
                 doc.fontSize(8)
                    .fillColor("#475569")
                    .font("Helvetica")
                    .text(fullAddress, headerTextX, doc.y + 4, { width: headerTextWidth });
 
-                // Contacts (Real Only, NA if absent)
-                const phoneText = (data.hospital.helpline && data.hospital.helpline.trim()) ? `Ph: ${data.hospital.helpline.trim()}` : "Ph: NA";
-                const emailText = (data.hospital.email && data.hospital.email.trim()) ? `Email: ${data.hospital.email.trim()}` : "Email: NA";
-                const webText = (data.hospital.website && data.hospital.website.trim()) ? `Web: ${data.hospital.website.trim()}` : "Web: NA";
-                const contactLine = `${phoneText}  |  ${emailText}  |  ${webText}`;
+                // Contacts (Real Only: a missing one is left out, never printed as "NA")
+                const phoneText = (data.hospital.helpline && data.hospital.helpline.trim()) ? `Ph: ${data.hospital.helpline.trim()}` : "";
+                const emailText = (data.hospital.email && data.hospital.email.trim()) ? `Email: ${data.hospital.email.trim()}` : "";
+                const webText = (data.hospital.website && data.hospital.website.trim()) ? `Web: ${data.hospital.website.trim()}` : "";
+                const contactLine = [phoneText, emailText, webText].filter(Boolean).join("  |  ");
 
                 doc.fontSize(7.5)
                    .fillColor("#64748B")
@@ -369,7 +373,7 @@ export class PrescriptionPdfService {
                 doc.fontSize(8)
                    .font("Helvetica")
                    .fillColor("#334155")
-                   .text(formattedDate === "NA" ? "Issued: NA" : `Issued: ${formattedDate} IST`, margin + 195, cursorY + 6);
+                   .text(formattedDate === "NA" ? "Issued:" : `Issued: ${formattedDate} IST`, margin + 195, cursorY + 6);
 
                 const rawApptId = data.prescription.appointmentId && data.prescription.appointmentId.trim() !== "0" && data.prescription.appointmentId.trim() !== ""
                     ? data.prescription.appointmentId.trim()
@@ -384,19 +388,41 @@ export class PrescriptionPdfService {
                        align: "right"
                    });
 
-                // ── Two-Column Patient & Doctor Identity Card ──
                 cursorY += 28;
+
+                // ── Reviewed and Revised: when the prescription was edited after it was issued ──
+                // ("Issued" above stays the original date; this is the latest revision's.)
+                const revision = data.kind !== "medicalRecord" ? data.prescription.revision : null;
+                const revisedText = revision?.revisedAt
+                    ? new Date(revision.revisedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true })
+                    : "";
+                if (revision && revisedText) {
+                    const by = filled(revision.revisedBy);
+                    const detail = [`Revision ${revision.number}`, `Revised: ${revisedText} IST`, by ? `by ${by}` : ""].filter(Boolean).join("   |   ");
+                    doc.font("Helvetica-Bold").fontSize(8);
+                    const labelWidth = doc.widthOfString("REVIEWED AND REVISED");
+                    doc.font("Helvetica").fontSize(8);
+                    const bannerHeight = Math.max(20, Math.ceil(doc.heightOfString(detail, { width: contentWidth - labelWidth - 40 })) + 12);
+                    doc.roundedRect(margin, cursorY - 2, contentWidth, bannerHeight, 4).fillAndStroke("#FFFBEB", "#FCD34D");
+                    doc.font("Helvetica-Bold").fontSize(8).fillColor("#92400E").text("REVIEWED AND REVISED", margin + 10, cursorY + 4);
+                    doc.font("Helvetica").fontSize(8).fillColor("#78350F")
+                       .text(detail, margin + 10 + labelWidth + 14, cursorY + 4, { width: contentWidth - labelWidth - 40 });
+                    cursorY += bannerHeight + 4;
+                }
+
+                // ── Two-Column Patient & Doctor Identity Card ──
                 // Both columns are measured first so the card is tall enough to show everything in full.
                 const halfWidth = contentWidth / 2;
                 const docColWidth = halfWidth - 24;
-                const docQual = (data.doctor.qualification && data.doctor.qualification.trim()) ? data.doctor.qualification.trim() : "NA";
+                // A detail that isn't recorded is left blank (the doctor can write it in), never printed as "NA".
+                const docQual = (data.doctor.qualification && data.doctor.qualification.trim()) ? data.doctor.qualification.trim() : "";
                 const docSpec = (data.doctor.specialty && data.doctor.specialty.trim())
                     ? data.doctor.specialty.trim()
-                    : ((data.doctor.department && data.doctor.department.trim()) ? data.doctor.department.trim() : "NA");
+                    : ((data.doctor.department && data.doctor.department.trim()) ? data.doctor.department.trim() : "");
                 const docReg = (data.doctor.registrationNumber && data.doctor.registrationNumber.trim())
                     ? data.doctor.registrationNumber.trim()
-                    : "NA";
-                const patientDisplayName = (data.patient.name && data.patient.name.trim()) ? data.patient.name.trim() : "NA";
+                    : "";
+                const patientDisplayName = (data.patient.name && data.patient.name.trim()) ? data.patient.name.trim() : "";
                 const ageText = (data.patient.age !== undefined && data.patient.age !== null && String(data.patient.age).trim() !== "")
                     ? `Age: ${data.patient.age} Yrs`
                     : "Age: NA";
@@ -412,8 +438,8 @@ export class PrescriptionPdfService {
                 const realPhone = (data.patient.phoneNumber && data.patient.phoneNumber.trim())
                     ? data.patient.phoneNumber.trim()
                     : "NA";
-                const docRawName = (data.doctor.name && data.doctor.name.trim()) ? data.doctor.name.trim() : "NA";
-                const docPrefix = (docRawName !== "NA" && !docRawName.toLowerCase().startsWith("dr")) ? "Dr. " : "";
+                const docRawName = (data.doctor.name && data.doctor.name.trim()) ? data.doctor.name.trim() : "";
+                const docPrefix = (docRawName && !docRawName.toLowerCase().startsWith("dr")) ? "Dr. " : "";
 
                 const patientLines: Line[] = [
                     { text: "PATIENT INFORMATION", font: "Helvetica-Bold", size: 7.5, color: "#0284C7" },
@@ -432,6 +458,10 @@ export class PrescriptionPdfService {
                     { text: `Qual: ${docQual}`, font: "Helvetica", size: 8, color: "#334155", gap: 3 },
                     { text: `Dept: ${docSpec}`, font: "Helvetica", size: 8, color: "#334155", gap: 2 },
                     { text: `Reg No: ${docReg}`, font: "Helvetica-Bold", size: 8, color: "#1E40AF", gap: 3 },
+                    // How the patient was seen: only "In-Clinic" or "Online Consultation"
+                    ...(data.kind !== "medicalRecord" && filled(data.prescription.consultationMode)
+                        ? [{ text: `Consultation Type: ${filled(data.prescription.consultationMode)}`, font: "Helvetica-Bold", size: 8, color: "#0284C7", gap: 3 } as Line]
+                        : []),
                 ];
                 const cardHeight = Math.max(84, Math.ceil(8 + Math.max(stackHeight(patientLines, docColWidth), stackHeight(doctorLines, docColWidth)) + 10));
                 doc.roundedRect(margin, cursorY, contentWidth, cardHeight, 6).fillAndStroke("#F8FAFC", "#E2E8F0");
@@ -632,16 +662,17 @@ export class PrescriptionPdfService {
                 } else {
                     for (let i = 0; i < meds.length; i++) {
                         const med = meds[i];
-                        const medName = keepUnits((med.name && med.name.trim()) ? med.name.trim() : "NA");
+                        // Anything not filled in stays blank for the doctor to write, never "NA"
+                        const medName = keepUnits((med.name && med.name.trim()) ? med.name.trim() : "");
                         const rawNote = (med.instructions && med.instructions.trim())
                             ? med.instructions.trim()
                             : ((med.note && med.note.trim()) ? med.note.trim() : "");
-                        const noteText = rawNote.length > 0 ? keepUnits(rawNote) : "NA";
-                        const routeText = (med.route && med.route.trim()) ? `Route: ${med.route.trim()}` : "Route: NA";
-                        const dosageText = keepUnits((med.dosage && med.dosage.trim()) ? med.dosage.trim() : "NA");
-                        const freqText = keepUnits((med.frequency && med.frequency.trim()) ? med.frequency.trim() : "NA");
+                        const noteText = rawNote.length > 0 ? keepUnits(rawNote) : "";
+                        const routeText = (med.route && med.route.trim()) ? `Route: ${med.route.trim()}` : "Route:";
+                        const dosageText = keepUnits((med.dosage && med.dosage.trim()) ? med.dosage.trim() : "");
+                        const freqText = keepUnits((med.frequency && med.frequency.trim()) ? med.frequency.trim() : "");
                         const rawDur = (med.duration && String(med.duration).trim()) ? String(med.duration).trim() : "";
-                        let durText = "NA";
+                        let durText = "";
                         if (rawDur.length > 0 && rawDur !== "0" && rawDur !== "0 Days" && rawDur.toLowerCase() !== "days") {
                             durText = keepUnits(/^\d+(\.\d+)?$/.test(rawDur) ? `${rawDur} Days` : rawDur);
                         }
@@ -708,16 +739,16 @@ export class PrescriptionPdfService {
                            .fillColor("#0284C7")
                            .text(freqText, colX.freq + 4, cursorY + 9, { width: colFreqWidth - 6 });
 
-                        // Duration (or "NA")
+                        // Duration (blank if not given)
                         doc.fontSize(8)
                            .font("Helvetica")
                            .fillColor("#334155")
                            .text(durText, colX.dur + 2, cursorY + 9, { width: colDurWidth - 4, align: "center" });
 
-                        // Note / Instructions (or "NA" if not available)
+                        // Note / Instructions (blank if not given)
                         doc.fontSize(7.5)
                            .font("Helvetica")
-                           .fillColor(noteText === "NA" ? "#94A3B8" : "#334155")
+                           .fillColor("#334155")
                            .text(noteText, colX.note + 4, cursorY + 6, { width: colNoteWidth - 8 });
 
                         cursorY += rowHeight;
@@ -733,7 +764,7 @@ export class PrescriptionPdfService {
                     const labNoteWidth = contentWidth - labSnoWidth - labTestWidth;
                     const labX = { sno: margin, test: margin + labSnoWidth, note: margin + labSnoWidth + labTestWidth };
                     const labRows = labTests.map(test => {
-                        const name = keepUnits(filled(test.name) || "NA");
+                        const name = keepUnits(filled(test.name));
                         // The doctor's instructions, then the hospital's preparation notes for the test.
                         const instructions = keepUnits(filled(test.instructions));
                         const preparation = keepUnits(filled(test.preparation));
@@ -862,6 +893,7 @@ export class PrescriptionPdfService {
                     { text: `${docPrefix}${docRawName}`, font: "Helvetica-Bold", size: 9, color: "#0F172A", gap: 3, align: "center" },
                     { text: `Reg No: ${docReg}`, font: "Helvetica", size: 7, color: "#166534", gap: 2, align: "center" },
                     { text: `Signed: ${signTimestamp}`, font: "Helvetica-Oblique", size: 6.5, color: "#64748B", gap: 2, align: "center" },
+                    ...(revision && revisedText ? [{ text: `Revised: ${revisedText}`, font: "Helvetica-Oblique", size: 6.5, color: "#92400E", gap: 1, align: "center" } as Line] : []),
                 ];
                 const sigBoxHeight = Math.max(58, Math.ceil(stackHeight(sigLines, sigBoxWidth - 12) + 12));
                 // Normally just under the separator; a very long name grows the box upwards, never past the page number.

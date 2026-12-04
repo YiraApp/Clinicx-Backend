@@ -2,9 +2,9 @@ import { Request, Response } from "express";
 import { patientPrescriptionService } from "../../services/Appointments/patient-prescription.service.js";
 import { ApiResponse } from "../../utils/response.utils.js";
 import { AppDataSource } from "../../config/database.js";
-import { renderPrescriptionPdf, uploadPrescriptionPdfToBlob } from "../../MobileApi/v1/controllers/provider/prescription.controller.js";
+import { refreshPrescriptionPdfAfterEdit, renderPrescriptionPdf, uploadPrescriptionPdfToBlob } from "../../MobileApi/v1/controllers/provider/prescription.controller.js";
 import { normalizeLabTests } from "../../utils/prescription-lab-tests.utils.js";
-import { editLockMessage } from "../../utils/edit-window.js";
+import { prescriptionRevisionService } from "../../services/Prescriptions/prescription-revision.service.js";
 
 const normalizeMedication = (med: any) => {
     let durVal: number | undefined = undefined;
@@ -160,27 +160,26 @@ export class PatientPrescriptionController {
             const id = req.params.id as string;
             const body = req.body;
             console.info("updatePrescription called", { id, body });
-            const locked = await editLockMessage("prescription", id);
-            if (locked) { res.status(403).json(ApiResponse.error(locked)); return; }
+            // Prescriptions can be edited at any time (no edit window); each change is kept as a revision.
             const prescription: any = buildPrescriptionHeader(body);
             // An edit that doesn't send the visit or the doctor (e.g. from the Patients page) keeps the
             // saved ones: writing null cleared the link, and the PDF then printed "Appt ID: #NA".
             if (body.appointmentId === undefined && body.AppointmentId === undefined) delete prescription.AppointmentId;
             if (body.doctorId === undefined && body.DoctorId === undefined) delete prescription.DoctorId;
+            // The PDF link is the server's to keep: a client sending the old link must not replace it.
+            delete prescription.PdfUrl;
 
-            await patientPrescriptionService.updatePrescription(id, prescription);
+            const revision = await patientPrescriptionService.updatePrescription(id, prescription, prescriptionRevisionService.editorFrom(req));
 
-            // Generate and upload updated PDF directly to Azure Blob Storage
+            // The PDF is always drawn again after an edit, under the same link (the revised version replaces it).
             let pdfUrl: string = body.pdfUrl || body.PdfUrl || "";
-            if (!pdfUrl || !pdfUrl.startsWith("http") || pdfUrl.includes("localhost") || pdfUrl.includes("192.168.")) {
-                try {
-                    pdfUrl = await uploadPrescriptionPdfToBlob(id, body);
-                } catch (uploadErr) {
-                    console.error("[PatientPrescriptionController] Failed to upload updated PDF to Azure Blob:", uploadErr);
-                }
+            try {
+                pdfUrl = await refreshPrescriptionPdfAfterEdit(id, body);
+            } catch (uploadErr) {
+                console.error("[PatientPrescriptionController] Failed to upload updated PDF to Azure Blob:", uploadErr);
             }
 
-            res.status(200).json(ApiResponse.success({ id, pdfUrl }, "Prescription updated successfully"));
+            res.status(200).json(ApiResponse.success({ id, pdfUrl, revision }, "Prescription updated successfully"));
         } catch (error: any) {
             console.error("Error in updatePrescription:", error);
             res.status(500).json(ApiResponse.error(error.message));
@@ -231,6 +230,18 @@ export class PatientPrescriptionController {
         } catch (error: any) {
             console.error("Error in previewPrescription:", error);
             res.status(500).json(ApiResponse.error(error.message || "Couldn't draw the preview."));
+        }
+    }
+
+    /** Every revision of a prescription, newest first: when, who, and the version it replaced (with its PDF). */
+    async getPrescriptionRevisions(req: Request, res: Response): Promise<void> {
+        try {
+            const id = req.params.id as string;
+            const revisions = await prescriptionRevisionService.listRevisions(id);
+            res.status(200).json(ApiResponse.success(revisions));
+        } catch (error: any) {
+            console.error("Error in getPrescriptionRevisions:", error);
+            res.status(500).json(ApiResponse.error(error.message));
         }
     }
 

@@ -1,6 +1,7 @@
 import { AppDataSource } from "../../config/database.js";
 import { DietFoodItem } from "../../models/Diet/diet-food-item.model.js";
 import { DietValidationError, optionalText, requireText } from "./diet-validation.js";
+import { dietFoodRecipeService } from "./diet-food-recipe.service.js";
 
 export class DietFoodService {
     private repo = AppDataSource.getRepository(DietFoodItem);
@@ -68,7 +69,10 @@ export class DietFoodService {
           .skip(skip)
           .take(limit);
 
-        const [items, total] = await qb.getManyAndCount();
+        const [found, total] = await qb.getManyAndCount();
+        // Whether each food suits a Jain plan (from its recipe), for the food picker
+        const jain = await dietFoodRecipeService.jainFriendlyIds(found.map(f => f.Id));
+        const items = found.map(f => ({ ...f, JainFriendly: jain.has(f.Id) }));
 
         return {
             items,
@@ -232,10 +236,16 @@ export class DietFoodService {
                 qb.andWhere("food.FoodType = 'Vegan'");
             } else if (dietType === "Eggetarian") {
                 qb.andWhere("food.FoodType IN ('Veg', 'Vegan', 'Egg')");
+            } else if (dietType === "Jain") {
+                // Vegetarian foods whose recipe has no onion, garlic, potato or other root vegetables
+                qb.andWhere("food.FoodType IN ('Veg', 'Vegan')")
+                    .andWhere("EXISTS (SELECT 1 FROM DietFoodRecipes r WHERE r.FoodItemId = food.Id AND r.IsJainFriendly = 1)");
             }
+            // "Non-Veg" and "Mixed" allow every food
         }
 
         const allFoods = await qb.orderBy("food.Name", "ASC").getMany();
+        const jain = await dietFoodRecipeService.jainFriendlyIds(allFoods.map(f => f.Id));
 
         const formatItem = (f: DietFoodItem) => ({
             id: f.Id,
@@ -248,7 +258,8 @@ export class DietFoodService {
             p: f.ProteinG,
             c: f.CarbsG,
             f: f.FatG,
-            notes: f.Tags || ""
+            notes: f.Tags || "",
+            jainFriendly: jain.has(f.Id),
         });
 
         const hasAny = (str: string, terms: string[]) => terms.some(t => str.includes(t));
