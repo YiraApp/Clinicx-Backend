@@ -155,8 +155,9 @@ const DIAGNOSES_CTE = `
 
 /**
  * In-scope role grants: G(UserId, RoleId, RoleName, OrganizationId, HospitalId, CreatedAt,
- * IsActive, Gender, AgeBand). The disease filter narrows Patient rows and the specialty filter
- * narrows Provider rows; other roles pass through them.
+ * IsActive, Gender, AgeBand). The disease filter keeps only the Patient rows of patients with that
+ * diagnosis: staff and providers have no diagnosis, so they drop out rather than being counted as
+ * if they matched (QA retest N8). The specialty filter narrows Provider rows; other roles pass it.
  */
 const GRANTS_CTE = `
     G AS (
@@ -174,7 +175,7 @@ const GRANTS_CTE = `
           AND (${P.hospitalId} IS NULL OR ur.HospitalId = ${P.hospitalId})
           ${personConditions("gp")}
           ${locationConditions("h")}
-          AND (r.RoleName <> 'Patient' OR ${diseasePatient("ur.UserId")})
+          AND (${P.diseasePatients} IS NULL OR (r.RoleName = 'Patient' AND ${diseasePatient("ur.UserId")}))
           AND (r.RoleName <> 'Provider' OR ${providerSpecialty("ur.UserId")})
     )`;
 
@@ -268,7 +269,14 @@ export interface CeoDashboardSummary {
     accounts: { total: number; active: number; withoutRole: number; familyMembers: number; roleRemoved: number; neverAssigned: number };
     hospitals: PlaceRow[];
     organizations: PlaceRow[];
-    diagnoses: { diagnosedPatients: number; mentions: number; top: DiagnosisRow[] };
+    /**
+     * `beforeFirstRecord`: diagnoses in scope dated before ClinicX's first role (the start of "All
+     * time"), so no preset includes them (QA retest N6). Null when there are none.
+     */
+    diagnoses: {
+        diagnosedPatients: number; mentions: number; top: DiagnosisRow[];
+        beforeFirstRecord: { patients: number; mentions: number; earliest: string; latest: string } | null;
+    };
     /** When the numbers were read from the database (ISO, UTC). */
     generatedAt: string;
 }
@@ -721,38 +729,61 @@ class CeoDashboardService {
         };
     }
 
-    /** Diagnoses recorded in the period: distinct patients and the most common conditions. */
+    /**
+     * Diagnoses recorded in the period: distinct patients and the most common conditions. Also the
+     * in-scope diagnoses dated before ClinicX's first role, which "All time" starts at, so the page
+     * can say they exist instead of silently leaving them out (one row, IsTotal = 2).
+     */
     private async diagnosisStats(q: Request): Promise<CeoDashboardSummary["diagnoses"]> {
         const rows = await q.run(`
             WITH ${DIAGNOSES_CTE},
-            D AS (
-                SELECT DX.PatientId, DX.Diagnosis, DX.ConceptId
+            SCOPED AS (
+                SELECT DX.PatientId, DX.Diagnosis, DX.ConceptId, DX.DiagnosedAt
                 FROM DX
                 LEFT JOIN Users u ON u.Id = DX.PatientId
                 LEFT JOIN Hospitals h ON h.Id = DX.HospitalId
                 ${person("u", "dp")}
-                WHERE ${inPeriod("DX.DiagnosedAt")} AND (u.Id IS NULL OR u.IsDeleted = 0)
+                WHERE (u.Id IS NULL OR u.IsDeleted = 0)
                   AND (${P.organizationId} IS NULL OR DX.OrganizationId = ${P.organizationId})
                   AND (${P.hospitalId} IS NULL OR DX.HospitalId = ${P.hospitalId})
                   AND ${diseaseMatch("DX")}
                   ${personConditions("dp")}
                   ${locationConditions("h")}
             ),
+            D AS (SELECT PatientId, Diagnosis, ConceptId FROM SCOPED WHERE ${inPeriod("DiagnosedAt")}),
             S AS (
                 SELECT CASE WHEN GROUPING(Diagnosis) = 1 THEN 1 ELSE 0 END AS IsTotal,
                        MIN(Diagnosis) AS Diagnosis, MAX(ConceptId) AS ConceptId,
                        COUNT(DISTINCT PatientId) AS Patients, COUNT(*) AS Mentions
                 FROM D GROUP BY GROUPING SETS ((), (Diagnosis))
+            ),
+            FIRSTREC AS (SELECT CAST(MIN(CreatedAt) AS date) AS FirstAt FROM UserRoles WHERE IsDeleted = 0),
+            OLD AS (
+                SELECT 2 AS IsTotal,
+                       CONVERT(nvarchar(10), MIN(s.DiagnosedAt), 23) AS Diagnosis,
+                       CONVERT(nvarchar(10), MAX(s.DiagnosedAt), 23) AS ConceptId,
+                       COUNT(DISTINCT s.PatientId) AS Patients, COUNT(*) AS Mentions
+                FROM SCOPED s CROSS JOIN FIRSTREC f
+                WHERE s.DiagnosedAt < f.FirstAt
             )
-            SELECT TOP 26 IsTotal, Diagnosis, ConceptId, Patients, Mentions
-            FROM S ORDER BY IsTotal DESC, Patients DESC, Mentions DESC, Diagnosis`);
+            SELECT TOP 27 IsTotal, Diagnosis, ConceptId, Patients, Mentions
+            FROM (
+                SELECT IsTotal, Diagnosis, ConceptId, Patients, Mentions FROM S
+                UNION ALL
+                SELECT IsTotal, Diagnosis, ConceptId, Patients, Mentions FROM OLD
+            ) X
+            ORDER BY IsTotal DESC, Patients DESC, Mentions DESC, Diagnosis`);
         const total = rows.find((r) => num(r.IsTotal) === 1);
+        const old = rows.find((r) => num(r.IsTotal) === 2);
         return {
             diagnosedPatients: num(total?.Patients),
             mentions: num(total?.Mentions),
             top: rows
                 .filter((r) => num(r.IsTotal) === 0)
                 .map((r) => ({ diagnosis: String(r.Diagnosis), conceptId: r.ConceptId ?? null, patients: num(r.Patients), mentions: num(r.Mentions) })),
+            beforeFirstRecord: old && num(old.Mentions) > 0
+                ? { patients: num(old.Patients), mentions: num(old.Mentions), earliest: String(old.Diagnosis), latest: String(old.ConceptId) }
+                : null,
         };
     }
 }

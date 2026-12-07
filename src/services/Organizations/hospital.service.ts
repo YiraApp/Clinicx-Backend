@@ -14,9 +14,26 @@ import { User } from "../../models/Account/user.model.js";
  * Service to handle Hospital management logic.
  */
 export class HospitalService implements IHospitalService {
+    /**
+     * Hospital names are unique within an organisation, ignoring case and outer spaces, among hospitals
+     * that are not deleted (QA retest N3: two hospitals called "tst").
+     */
+    private async assertNameFree(name: string, organizationId: number, exceptId?: number): Promise<void> {
+        const query = AppDataSource.getRepository(Hospital).createQueryBuilder("h")
+            .where("LOWER(LTRIM(RTRIM(h.Name))) = LOWER(:name)", { name: name.trim() })
+            .andWhere("h.OrganizationId = :organizationId", { organizationId })
+            .andWhere("ISNULL(h.IsDeleted, 0) = 0");
+        if (exceptId) query.andWhere("h.Id <> :exceptId", { exceptId });
+        if (await query.getOne()) throw new Error(`This organization already has a hospital named "${name.trim()}".`);
+    }
+
     async createHospital(data: CreateHospitalRequest): Promise<CreateHospitalResponse> {
         const org = await AppDataSource.getRepository(Organization).findOne({ where: { Id: data.OrganizationId } });
         if (!org) throw new Error("Organization not found.");
+        if (typeof data.Name === "string") {
+            data.Name = data.Name.trim();
+            await this.assertNameFree(data.Name, org.Id);
+        }
 
         const existingHospital = await hospitalRepository.findByCode(data.HospitalCode);
         if (existingHospital) throw new Error("Hospital code already exists.");
@@ -75,6 +92,13 @@ export class HospitalService implements IHospitalService {
         if (!hospital) throw new Error("Hospital not found.");
 
         const oldMobile = hospital.MobileNumber;
+
+        if (typeof data.Name === "string") {
+            data.Name = data.Name.trim();
+            const organizationId = (data as { OrganizationId?: number }).OrganizationId ?? hospital.OrganizationId;
+            const renamed = data.Name.toLowerCase() !== (hospital.Name ?? "").trim().toLowerCase();
+            if (renamed || organizationId !== hospital.OrganizationId) await this.assertNameFree(data.Name, organizationId, hospital.Id);
+        }
 
         // Validation
         if (data.HospitalCode && data.HospitalCode !== hospital.HospitalCode) {
