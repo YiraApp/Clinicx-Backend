@@ -8,10 +8,11 @@ export class DashboardRepository {
     async getAdminDashboardStats(orgId?: number, hospId?: number) {
         const userRepo = AppDataSource.getRepository(User);
 
-        // 1. Basic User Stats (filtered by Org if necessary)
-        const userQuery = userRepo.createQueryBuilder("user");
+        // 1. Basic User Stats (filtered by Org if necessary). Deleted accounts and removed roles never
+        // count, so "Total Users" matches User Management (QA report B2: it used to include them).
+        const userQuery = userRepo.createQueryBuilder("user").where("user.IsDeleted = :userDeleted", { userDeleted: false });
         if (orgId || hospId) {
-            userQuery.innerJoin("user.UserRoles", "ur");
+            userQuery.innerJoin("user.UserRoles", "ur", "ur.IsDeleted = :roleDeleted", { roleDeleted: false });
             if (orgId) {
                 userQuery.andWhere("ur.OrganizationId = :orgId", { orgId });
             }
@@ -21,13 +22,16 @@ export class DashboardRepository {
         }
 
         // The five dashboard queries don't depend on each other, so they run together below.
-        const activeUserQuery = userQuery.clone().andWhere("user.Status = :status AND user.IsDeleted = :isDeleted", { status: true, isDeleted: false });
+        const activeUserQuery = userQuery.clone().andWhere("user.Status = :status", { status: true });
 
-        // 2. Role Breakdown
+        // 2. Role Breakdown: distinct people whose role and account are both switched on, the same rule
+        // as the Founder Dashboard's "Active" counts. It used to count every role row, deleted or not,
+        // so one person with several rows (or a removed role) was counted more than once.
         const roleStatsQuery = userRepo
             .createQueryBuilder("user")
-            .innerJoin("user.UserRoles", "userRole")
-            .innerJoin("userRole.Role", "role");
+            .innerJoin("user.UserRoles", "userRole", "userRole.IsDeleted = :roleDeleted AND userRole.Status = :roleActive", { roleDeleted: false, roleActive: true })
+            .innerJoin("userRole.Role", "role")
+            .where("user.IsDeleted = :userDeleted AND user.Status = :userActive", { userDeleted: false, userActive: true });
 
         if (orgId) {
             roleStatsQuery.andWhere("userRole.OrganizationId = :orgId", { orgId });
@@ -38,7 +42,7 @@ export class DashboardRepository {
 
         roleStatsQuery
             .select("role.RoleName", "roleName")
-            .addSelect("COUNT(user.Id)", "count")
+            .addSelect("COUNT(DISTINCT user.Id)", "count")
             .groupBy("role.RoleName");
 
         // 3. Recent Activity (Focused on Audit Trailing)
