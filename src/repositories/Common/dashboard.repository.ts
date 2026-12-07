@@ -52,6 +52,12 @@ export class DashboardRepository {
                     WHEN Action = 'LOGIN' THEN 'User Logged In'
                     ELSE 
                         CASE 
+                            -- Versioned routes log their version as the entity (QA retest N4: "V3 Created"): name them from the path.
+                            WHEN EntityType = 'v1' THEN 'Mobile app'
+                            WHEN EntityType IN ('v2', 'v3') AND Path LIKE '/api/v3/consent/%' THEN 'ABDM consent notice'
+                            WHEN EntityType IN ('v2', 'v3') AND Path LIKE '/api/v3/hip/health-information/%' THEN 'ABDM health data request'
+                            WHEN EntityType IN ('v2', 'v3') THEN 'ABDM gateway call'
+                            WHEN EntityType = 'abdm' THEN 'ABDM'
                             WHEN EntityType = 'auth' THEN 'Account'
                             WHEN EntityType = 'users' THEN 'User'
                             WHEN EntityType = 'hospitals' THEN 'Hospital'
@@ -60,6 +66,8 @@ export class DashboardRepository {
                             ELSE UPPER(LEFT(EntityType, 1)) + SUBSTRING(EntityType, 2, 100)
                         END + ' ' + 
                         CASE 
+                            WHEN EntityType = 'v1' THEN 'request'
+                            WHEN EntityType IN ('v2', 'v3') THEN 'received'
                             WHEN Action = 'CREATE' THEN 'Created'
                             WHEN Action = 'UPDATE' THEN 'Updated'
                             WHEN Action = 'DELETE' THEN 'Deleted'
@@ -72,6 +80,7 @@ export class DashboardRepository {
             FROM APILogs l WITH (NOLOCK)
             LEFT JOIN Users u WITH (NOLOCK) ON l.UserId = u.Id
             WHERE Action IN ('CREATE', 'UPDATE', 'DELETE', 'LOGIN')
+            AND (EntityType IS NULL OR EntityType NOT LIKE '%[^a-zA-Z0-9-]%') -- security-scan probes are not activity
             ${orgId ? 'AND l.OrgId = ' + orgId : ''}
             ${hospId ? 'AND l.HospitalId = ' + hospId : ''}
             ORDER BY l.LogId DESC;
@@ -411,10 +420,18 @@ export class DashboardRepository {
                     WHEN EntityType = 'auth' AND Action = 'CREATE' THEN 'User Authenticated'
                     ELSE 
                         CASE 
+                            -- Versioned routes log their version as the entity (QA retest N4: "V3 Created"): name them from the path.
+                            WHEN EntityType = 'v1' THEN 'Mobile app'
+                            WHEN EntityType IN ('v2', 'v3') AND Path LIKE '/api/v3/consent/%' THEN 'ABDM consent notice'
+                            WHEN EntityType IN ('v2', 'v3') AND Path LIKE '/api/v3/hip/health-information/%' THEN 'ABDM health data request'
+                            WHEN EntityType IN ('v2', 'v3') THEN 'ABDM gateway call'
+                            WHEN EntityType = 'abdm' THEN 'ABDM'
                             WHEN EntityType IS NULL THEN 'System Activity'
                             ELSE UPPER(LEFT(EntityType, 1)) + SUBSTRING(EntityType, 2, 100)
                         END + ' ' + 
                         CASE 
+                            WHEN EntityType = 'v1' THEN 'request'
+                            WHEN EntityType IN ('v2', 'v3') THEN 'received'
                             WHEN Action = 'CREATE' THEN 'Created'
                             WHEN Action = 'UPDATE' THEN 'Updated'
                             WHEN Action = 'DELETE' THEN 'Deleted'
@@ -429,6 +446,7 @@ export class DashboardRepository {
             LEFT JOIN Users u WITH (NOLOCK) ON l.UserId = u.Id
             WHERE l.HospitalId = ${hospId}
             AND Action IN ('CREATE', 'UPDATE', 'DELETE', 'LOGIN')
+            AND (EntityType IS NULL OR EntityType NOT LIKE '%[^a-zA-Z0-9-]%') -- security-scan probes are not activity
             ORDER BY LogId DESC;
         `;
 

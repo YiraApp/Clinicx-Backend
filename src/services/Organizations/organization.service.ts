@@ -18,7 +18,22 @@ import { IsNull } from "typeorm/index.js";
  * Service for Organization-related business logic.
  */
 export class OrganizationService implements IOrganizationService {
+    /**
+     * Organisation names are unique, ignoring case and outer spaces, so lists and filters never show
+     * two of the same name (QA retest N3: "Wellness care 2" twice, "RK " with a trailing space).
+     */
+    private async assertNameFree(name: string, exceptId?: number): Promise<void> {
+        const query = AppDataSource.getRepository(Organization).createQueryBuilder("o")
+            .where("LOWER(LTRIM(RTRIM(o.Name))) = LOWER(:name)", { name: name.trim() });
+        if (exceptId) query.andWhere("o.Id <> :exceptId", { exceptId });
+        if (await query.getOne()) throw new Error(`An organization named "${name.trim()}" already exists.`);
+    }
+
     async createOrganization(data: CreateOrganizationRequest, roleId: string): Promise<CreateOrganizationResponse> {
+        if (typeof data.Name === "string") {
+            data.Name = data.Name.trim();
+            await this.assertNameFree(data.Name);
+        }
 
 
         // 2. Validation: Check for existing organization by OrgCode (if provided)
@@ -133,6 +148,11 @@ export class OrganizationService implements IOrganizationService {
         }
 
         const oldMobile = org.MobileNumber;
+
+        if (typeof data.Name === "string") {
+            data.Name = data.Name.trim();
+            if (data.Name.toLowerCase() !== (org.Name ?? "").trim().toLowerCase()) await this.assertNameFree(data.Name, data.Id);
+        }
 
         // Validation for unique fields if they are changing
         if (data.OrgCode && data.OrgCode !== org.OrgCode) {
