@@ -213,3 +213,53 @@ export const createUserSaveGuard = (checks: UserSaveChecks = databaseChecks) =>
     };
 
 export const userSaveGuard = createUserSaveGuard();
+
+/**
+ * What POST /api/users/check-email may be told about other accounts (WASA 8 Dec 2026, finding 4 and its re-test).
+ *
+ * The signed-out registration and booking pages ask whether an email is free before they save. The check also takes
+ * hints (phone, userId, parentUserId) so a family can share an email; from a signed-out visitor those hints let anyone
+ * confirm which email goes with which mobile number or account. Now:
+ *
+ * - Signed in (a valid, active access token): as before.
+ * - Signed out with a patient lookup token for the phone in the body (the visitor proved that mobile with an OTP): the
+ *   hints count, and a userId or parentUserId only when that profile is on the verified mobile.
+ * - Signed out without one: the hints are dropped, so the answer is only "available" or "already registered". The save
+ *   itself refuses such a visitor any registered mobile or email (409 above), so nothing they can save is lost.
+ */
+export const createCheckEmailGuard = (checks: UserSaveChecks = databaseChecks) =>
+    async (req: Request, res: Response, next: NextFunction) => {
+        try {
+            const body: any = req.body && typeof req.body === "object" ? req.body : {};
+            req.body = body;
+            const lookupToken = body.lookupToken;
+            delete body.lookupToken;
+            const authHeader = req.headers.authorization;
+            const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+            if (token) {
+                const payload = checks.verify(token);
+                // A stale token gets 401 so the app refreshes it and tries again, the same as the save.
+                if (!payload?.userId) return refuse(res, 401, "Access token is invalid or expired");
+                if (!(await checks.isActiveToken(token))) return refuse(res, 401, "Token has been revoked");
+                return next();
+            }
+
+            const verifiedMobile = checks.verifyLookup ? checks.verifyLookup(lookupToken, body.phone) : null;
+            if (!verifiedMobile) {
+                for (const hint of ["phone", "userId", "parentUserId", "isDependent"]) delete body[hint];
+                return next();
+            }
+            for (const hint of ["userId", "parentUserId"]) {
+                if (!body[hint]) continue;
+                const profile = await checks.findUser(String(body[hint]));
+                if (!profile || mobile10(profile.PhoneNumber) !== verifiedMobile) delete body[hint];
+            }
+            next();
+        } catch (error: any) {
+            console.error("[Users] check-email access check failed:", error?.message);
+            refuse(res, 500, "The email could not be checked.");
+        }
+    };
+
+export const checkEmailGuard = createCheckEmailGuard();

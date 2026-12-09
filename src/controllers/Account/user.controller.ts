@@ -191,11 +191,13 @@ export class UserController {
      */
     async checkEmailAvailability(req: Request, res: Response): Promise<void> {
         try {
-            const email = ((req.query.email as string) || req.body?.email || "").trim();
-            const phone = ((req.query.phone as string) || req.body?.phone || "").replace(/\D/g, "");
-            const userId = ((req.query.userId as string) || req.body?.userId || "").trim();
-            const parentUserId = ((req.query.parentUserId as string) || req.body?.parentUserId || "").trim();
-            const isDependent = req.query.isDependent === "true" || req.body?.isDependent === true;
+            // Body only: checkEmailGuard has already dropped the hints a signed-out visitor may not use.
+            const text = (value: unknown) => (typeof value === "string" ? value : "");
+            const email = text(req.body?.email).trim();
+            const phone = text(req.body?.phone).replace(/\D/g, "");
+            const userId = text(req.body?.userId).trim();
+            const parentUserId = text(req.body?.parentUserId).trim();
+            const isDependent = req.body?.isDependent === true;
 
             if (!email) {
                 res.status(400).json(ApiResponse.error("Email address is required."));

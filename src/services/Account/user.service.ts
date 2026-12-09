@@ -748,14 +748,10 @@ export class UserService implements IUserService {
             };
         }
 
-        // 6. Duplicate! Email belongs to another primary user
+        // 6. Duplicate! Email belongs to another primary user. Which account is never said (WASA 8 Dec 2026 re-test).
         return {
             available: false,
-            message: "This email is already registered with another account. Please use a different email address.",
-            existingUser: {
-                id: existingPrimaryUser.Id,
-                isPrimary: true
-            }
+            message: "This email is already registered with another account. Please use a different email address."
         };
     }
 

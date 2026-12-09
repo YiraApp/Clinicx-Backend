@@ -76,6 +76,8 @@ export const ATTEMPT_RULES: AttemptRule[] = [
         windowMs: 15 * MINUTES, perIp: 60, perAccount: 10,
     },
     { name: "register", paths: ["/api/auth/register", "/v1/api/auth/register"], windowMs: 15 * MINUTES, perIp: 30 },
+    // The registration and booking pages check an email on leaving the field and on submit.
+    { name: "email-check", paths: ["/api/users/check-email"], windowMs: 15 * MINUTES, perIp: 30 },
 ];
 
 /** An address without its port: "1.2.3.4:5678" and "[2001:db8::1]:443" lose the port; bare IPv6 is kept whole. */

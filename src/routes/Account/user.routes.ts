@@ -3,7 +3,7 @@ import { userController } from "../../controllers/Account/user.controller.js";
 import { otpController } from "../../controllers/Account/otp.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
 import { staffJwtMiddleware } from "../../middlewares/staff-jwt.middleware.js";
-import { userSaveGuard } from "../../middlewares/user-save-guard.js";
+import { checkEmailGuard, userSaveGuard } from "../../middlewares/user-save-guard.js";
 
 const userRouter = Router();
 
@@ -42,10 +42,11 @@ userRouter.get("/checkPrimary/:phoneNumber", staffJwtMiddleware, userController.
 userRouter.post("/checkPrimary", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
 
 /**
- * Check if an email is available or belongs to another primary user account.
+ * Check if an email is available or belongs to another primary user account. POST only, the email and phone in the
+ * body: the GET form put them in the URL (WASA 8 Dec 2026, finding 4). checkEmailGuard sets what a signed-out visitor
+ * may learn; the attempt limiter caps it per IP.
  */
-userRouter.get("/check-email", userController.checkEmailAvailability.bind(userController));
-userRouter.post("/check-email", userController.checkEmailAvailability.bind(userController));
+userRouter.post("/check-email", checkEmailGuard, userController.checkEmailAvailability.bind(userController));
 
 /**
  * Toggle user activation status.

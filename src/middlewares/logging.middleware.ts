@@ -68,6 +68,8 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
         "/api/patients/registration-link",
         "/api/patients/register",
         "/api/patients/next-token",
+        // POST only. Signed out, checkEmailGuard (user-save-guard.ts) drops the phone and profile hints unless the
+        // visitor proved the mobile with an OTP, so the answer is only available or already registered.
         "/api/users/check-email",
         // The self-registration pages save new patients signed out; user-save-guard.ts checks the token
         // itself and limits a signed-out call to creating a brand-new patient, or to a mobile number the
