@@ -16,10 +16,8 @@ otpRouter.post("/sendOTP", authMiddleware, otpController.sendOTP.bind(otpControl
 otpRouter.post("/resendOTP", authMiddleware, otpController.resendOTP.bind(otpController));
 otpRouter.post("/verifyOTP", authMiddleware, otpController.verifyOTP.bind(otpController));
 
-// Public check for account existence
-// Says whether a phone number has an account, and its roles: staff only (onboarding pages).
-otpRouter.get("/checkPrimary/:phoneNumber", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
-// The same lookup with the number in the body, out of URLs and logs (WASA 8 Dec 2026, finding 4).
+// Says whether a phone number has an account, and its roles: staff only (onboarding pages). POST only, the number
+// in the body: the GET /checkPrimary/:phoneNumber form put it in the URL and logs (WASA 8 Dec 2026, finding 4).
 otpRouter.post("/checkPrimary", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
 
 export { otpRouter };

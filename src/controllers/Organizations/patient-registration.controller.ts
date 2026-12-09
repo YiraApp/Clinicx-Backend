@@ -116,9 +116,9 @@ export class PatientRegistrationController {
 
     async quickCheck(req: Request, res: Response) {
         try {
-            // POST carries the mobile, email and name in the body, so they stay out of URLs, browser history
-            // and access logs (WASA 8 Dec 2026, finding 4). GET still reads the query for older clients.
-            const input: any = req.method === "POST" ? (req.body ?? {}) : req.query;
+            // POST only: the mobile, email and name come in the body, out of URLs, browser history and access
+            // logs (WASA 8 Dec 2026, finding 4). The GET form is gone.
+            const input: any = req.body ?? {};
             const mobile = input.mobile ? String(input.mobile) : undefined;
             const email = input.email ? String(input.email) : undefined;
             const name = input.name ? String(input.name) : undefined;

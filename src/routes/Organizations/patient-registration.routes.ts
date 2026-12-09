@@ -13,8 +13,7 @@ patientRegistrationRouter.get("/registration-link/:token", patientRegistrationCo
 // New dedicated FrontDesk Patient Management endpoints
 patientRegistrationRouter.get("/getpatients", patientRegistrationController.getOrgHospPatients.bind(patientRegistrationController));
 patientRegistrationRouter.get("/next-token", patientRegistrationController.getNextToken.bind(patientRegistrationController));
-patientRegistrationRouter.get("/quick-check", patientRegistrationController.quickCheck.bind(patientRegistrationController));
-// The same search with the mobile, email and name in the body, out of URLs and logs (WASA 8 Dec 2026, finding 4).
+// POST only, the mobile, email and name in the body: the GET form put them in the URL and logs (WASA 8 Dec 2026, finding 4).
 patientRegistrationRouter.post("/quick-check", patientRegistrationController.quickCheck.bind(patientRegistrationController));
 
 // Front Desk: remove a patient from their hospital (soft delete), the Deleted patients list, restore, and unlink ABHA.
