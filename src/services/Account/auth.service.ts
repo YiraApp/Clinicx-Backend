@@ -13,6 +13,7 @@ import { userOTPRepository } from "../../repositories/Account/userotp.repository
 import { OTPPurpose, OTPType } from "../../enums/OTPType.enum.js";
 import { randomUUID } from "node:crypto";
 import { assertStrongPassword, ownerOf } from "../../utils/password-policy.js";
+import { assertPasswordNotReused, rememberReplacedPassword } from "./password-history.service.js";
 
 /** The one answer to a failed sign-in, whatever the reason (WASA 8 Dec 2026, finding 2). */
 export const INVALID_CREDENTIALS = "Invalid email/mobile number or password.";
@@ -368,7 +369,10 @@ export class AuthService implements IAuthService {
         }
 
         // The server's password rule (WASA 8 Dec 2026, finding 8: reset took "111111")
-        assertStrongPassword(newPassword, ownerOf(await userRepository.findById(resetTokenRecord.UserId)));
+        const user = await userRepository.findById(resetTokenRecord.UserId);
+        assertStrongPassword(newPassword, ownerOf(user));
+        // Not the current password or one of the last ones (WASA finding 12); the link stays usable for another try
+        if (user) await assertPasswordNotReused(user, newPassword);
 
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
@@ -376,6 +380,7 @@ export class AuthService implements IAuthService {
         await userRepository.updateUser(resetTokenRecord.UserId, {
             PasswordHash: hashedPassword
         });
+        await rememberReplacedPassword(resetTokenRecord.UserId, user?.PasswordHash);
 
         await passwordResetTokenRepository.markAsUsed(resetTokenRecord.Id);
         await tokenRepository.revokeAllUserTokens(resetTokenRecord.UserId);

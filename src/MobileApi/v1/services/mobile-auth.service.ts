@@ -16,6 +16,7 @@ import { PatientRegistration } from "../../../models/Organizations/patient-regis
 import { defaultOrganizationRepository } from "../../../repositories/Organizations/default-organization.repository.js";
 import { HealthcareProvider } from "../../../models/Organizations/healthcare-provider.model.js";
 import { assertStrongPassword, ownerOf } from "../../../utils/password-policy.js";
+import { assertPasswordNotReused, rememberReplacedPassword } from "../../../services/Account/password-history.service.js";
 
 export class MobileAuthService {
     /**
@@ -1662,14 +1663,19 @@ export class MobileAuthService {
             throw new Error("User not found");
         }
         assertStrongPassword(newPassword, ownerOf(user));
+        // Not the current password or one of the last ones (WASA finding 12). Checked only after the OTP proves
+        // who is asking, so it cannot be used to test guesses of someone's password.
+        await assertPasswordNotReused(user, newPassword);
 
         // 3. Update password
+        const replacedHash = user.PasswordHash;
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
 
         user.PasswordHash = hashedPassword;
         user.UpdatedAt = new Date();
         await mobileAuthRepository.saveUser(user);
+        await rememberReplacedPassword(user.Id, replacedHash);
 
         // 4. Revoke active tokens/sessions for safety
         await tokenRepository.revokeAllUserTokens(user.Id);
@@ -1824,18 +1830,22 @@ export class MobileAuthService {
         }
         // Checked before the verification is used up, so a weak password can be corrected (WASA finding 8)
         assertStrongPassword(newPassword, ownerOf(user));
+        // Not the current password or one of the last ones (WASA finding 12), before the verification is used up
+        await assertPasswordNotReused(user, newPassword);
 
         // One verification allows one password change
         verifiedOtp.UpdatedBy = OTP_CONSUMED_MARKER;
         await AppDataSource.getRepository(UserOTP).save(verifiedOtp);
 
         // Update password
+        const replacedHash = user.PasswordHash;
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
 
         user.PasswordHash = hashedPassword;
         user.UpdatedAt = new Date();
         await mobileAuthRepository.saveUser(user);
+        await rememberReplacedPassword(user.Id, replacedHash);
 
         // Revoke active tokens/sessions for safety
         await tokenRepository.revokeAllUserTokens(user.Id);

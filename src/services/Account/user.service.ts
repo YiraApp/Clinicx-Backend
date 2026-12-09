@@ -13,6 +13,7 @@ import { UserRole } from "../../models/Account/userrole.model.js";
 import type { UpdateUserRequest } from "../../dtos/Request/Account/UpdateUserRequest.js";
 import { generateTemporaryPassword } from "../../utils/password.utils.js";
 import { assertStrongPassword, ownerOf } from "../../utils/password-policy.js";
+import { assertPasswordNotReused, rememberReplacedPassword } from "./password-history.service.js";
 import { roleRepository } from "../../repositories/Account/role.repository.js";
 import { organizationRepository } from "../../repositories/Organizations/organization.repository.js";
 import { hospitalRepository } from "../../repositories/Organizations/hospital.repository.js";
@@ -783,12 +784,16 @@ export class UserService implements IUserService {
         const user = await userRepository.findById(userId);
         if (!user) throw new Error("User not found.");
         assertStrongPassword(newPassword, ownerOf(user));
+        // Not the current password or one of the last ones (WASA 8 Dec 2026, finding 12)
+        await assertPasswordNotReused(user, newPassword);
 
+        const replacedHash = user.PasswordHash;
         const salt = await bcrypt.genSalt(10);
         user.PasswordHash = await bcrypt.hash(newPassword, salt);
         user.UpdatedAt = new Date();
 
         await userRepository.save(user);
+        await rememberReplacedPassword(user.Id, replacedHash);
     }
 
     /**

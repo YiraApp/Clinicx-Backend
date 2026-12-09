@@ -31,6 +31,17 @@ export class MigrationService {
                     CONSTRAINT FK_PasswordResetTokens_Users FOREIGN KEY (UserId) REFERENCES Users(Id)
                 );`,
 
+                // Password history: earlier password hashes, so a password change cannot reuse one (WASA 8 Dec 2026, finding 12)
+                `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PasswordHistory')
+                CREATE TABLE PasswordHistory (
+                    Id INT IDENTITY(1,1) PRIMARY KEY,
+                    UserId UNIQUEIDENTIFIER NOT NULL,
+                    PasswordHash NVARCHAR(255) NOT NULL,
+                    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_PasswordHistory_CreatedAt DEFAULT SYSUTCDATETIME(),
+                    CONSTRAINT FK_PasswordHistory_Users FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE
+                );`,
+                "IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_PasswordHistory_UserId_CreatedAt' AND object_id = OBJECT_ID('PasswordHistory')) CREATE INDEX IX_PasswordHistory_UserId_CreatedAt ON PasswordHistory (UserId, CreatedAt DESC);",
+
                 // Patient Access Consents Table (Doctor Medical Record Access Permissions)
                 `IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PatientAccessConsents')
                 CREATE TABLE PatientAccessConsents (
