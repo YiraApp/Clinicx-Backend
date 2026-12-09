@@ -1,6 +1,7 @@
 import { BlobServiceClient, ContainerClient, PublicAccessType } from "@azure/storage-blob";
 import path from "path";
 import mime from "mime-types";
+import { safeStoredContentType } from "../../utils/upload-safety.js";
 import dotenv from "dotenv";
 
 if (process.env.NODE_ENV !== "production") {
@@ -50,6 +51,8 @@ export class BlobService {
             }
 
             const safeUserName = (userName || 'patient').toString().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+            // The folder comes from the request too: no slashes or dots, so a file cannot land elsewhere
+            serviceConstant = String(serviceConstant || "uploads").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60) || "uploads";
 
             for (const file of files) {
                 // Generate a unique filename using IST timestamp
@@ -73,7 +76,9 @@ export class BlobService {
                 const blockBlobClient = this.containerClient.getBlockBlobClient(blobPath);
 
                 // Determine MIME type
-                const contentType = mime.lookup(file.originalname) || 'application/octet-stream';
+                // From the checked type (the upload middleware sets it from the file's signature), and never one a
+                // browser would run as a page or script (WASA 8 Dec 2026, finding 6)
+                const contentType = safeStoredContentType(file.mimetype && file.mimetype !== "application/octet-stream" ? file.mimetype : mime.lookup(file.originalname));
 
                 // Upload the file buffer
                 await blockBlobClient.uploadData(file.buffer, {
@@ -118,6 +123,7 @@ export class BlobService {
      * Uploads a Buffer directly to a specific path.
      */
     async uploadBuffer(buffer: Buffer, blobPath: string, contentType: string): Promise<string> {
+        contentType = safeStoredContentType(contentType);
         try {
             const blockBlobClient = this.containerClient.getBlockBlobClient(blobPath);
             await blockBlobClient.uploadData(buffer, {
@@ -167,7 +173,7 @@ export class BlobService {
             const buffer = Buffer.from(arrayBuffer);
 
             // Determine content-type and extension
-            const contentType = response.headers.get("content-type") || 'application/octet-stream';
+            const contentType = safeStoredContentType(response.headers.get("content-type"));
             const extension = mime.extension(contentType) || 'bin';
             const baseName = originalName || `downloaded_file.${extension}`;
             const fileExtension = path.extname(baseName) || `.${extension}`;

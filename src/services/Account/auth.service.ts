@@ -11,6 +11,13 @@ import { mailService } from "../../services/Mail/mail.service.js";
 import type { IAuthService } from "../../interfaces/Service/Account/IAuthService.js";
 import { userOTPRepository } from "../../repositories/Account/userotp.repository.js";
 import { OTPPurpose, OTPType } from "../../enums/OTPType.enum.js";
+import { randomUUID } from "node:crypto";
+import { assertStrongPassword, ownerOf } from "../../utils/password-policy.js";
+
+/** The one answer to a failed sign-in, whatever the reason (WASA 8 Dec 2026, finding 2). */
+export const INVALID_CREDENTIALS = "Invalid email/mobile number or password.";
+/** Compared against when there is no account, so an unknown login takes as long as a wrong password. */
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(randomUUID(), 10);
 
 /**
  * Authentication service implementation.
@@ -74,57 +81,32 @@ export class AuthService implements IAuthService {
             });
         }
 
-        if (!user) {
-            // Check if there is an inactive/deactivated account
-            let existingUser = await this.userRepository.findOne({
-                where: [
-                    { Email: identity, IsPrimary: true },
-                    { PhoneNumber: identity, IsPrimary: true }
-                ]
-            });
-            if (!existingUser) {
-                existingUser = await this.userRepository.findOne({
-                    where: [
-                        { Email: identity },
-                        { PhoneNumber: identity }
-                    ],
-                    order: { IsPrimary: "DESC", CreatedAt: "ASC" }
-                });
-            }
-            if (existingUser) {
-                if (existingUser.IsDeleted) {
-                    throw new Error("Account does not exist. Please create an account.");
-                }
-                if (!existingUser.Status) {
-                    throw new Error("Your account is inactive. Contact admin.");
-                }
-            }
-            throw new Error("Invalid Mobile Or Email");
+        // WASA (8 Dec 2026, finding 2): until the caller proves the account is theirs, every failure gets
+        // the same answer, so the login page cannot be used to learn whether an email or mobile is
+        // registered. An unknown account still costs one bcrypt comparison, so the timing matches too.
+        if (!password && !(otpProof?.otp && otpProof?.sessionId)) {
+            throw new Error("Password or OTP is required to sign in.");
         }
-
-        // Check if account is deleted or inactive
-        if (user.IsDeleted) {
-            throw new Error("Account does not exist. Please create an account.");
-        }
-        if (!user.Status) {
-            throw new Error("Your account is inactive. Contact admin.");
+        if (!user || user.IsDeleted) {
+            if (password) await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+            throw new Error(INVALID_CREDENTIALS);
         }
 
         // Every login must prove the caller owns the account: either the password,
         // or a one-time code sent to the account's phone or email for this session.
         let otpVerifiedContactType: OTPType | undefined;
         if (password) {
-            if (!user.PasswordHash) {
-                throw new Error("Account setup incomplete. Please contact support.");
-            }
-            const isMatch = await bcrypt.compare(password, user.PasswordHash);
+            const isMatch = user.PasswordHash ? await bcrypt.compare(password, user.PasswordHash) : (await bcrypt.compare(password, DUMMY_PASSWORD_HASH), false);
             if (!isMatch) {
-                throw new Error("Invalid Password");
+                throw new Error(INVALID_CREDENTIALS);
             }
-        } else if (otpProof?.otp && otpProof?.sessionId) {
-            otpVerifiedContactType = await this.verifyLoginOtp(identity, otpProof);
         } else {
-            throw new Error("Password or OTP is required to sign in.");
+            otpVerifiedContactType = await this.verifyLoginOtp(identity, otpProof!);
+        }
+
+        // Only the account's owner learns that it is switched off.
+        if (!user.Status) {
+            throw new Error("Your account is inactive. Contact admin.");
         }
 
         // Fetch User Roles
@@ -310,9 +292,11 @@ export class AuthService implements IAuthService {
     }
 
     async forgotPassword(identity: string): Promise<{ message: string }> {
+        // The same answer whether or not the account exists (WASA 8 Dec 2026, finding 2).
+        const sameAnswer = { message: "If an account exists with this email or phone, a password reset link has been sent." };
         const user = await userRepository.findByEmail(identity) || await userRepository.findByPhone(identity);
-        if (!user) {
-            throw new Error("No account found with this email or phone number");
+        if (!user || (user as any).IsDeleted) {
+            return sameAnswer;
         }
 
         const resetToken = uuidv4();
@@ -382,6 +366,9 @@ export class AuthService implements IAuthService {
         if (resetTokenRecord.IsUsed) {
             throw new Error("Reset token has already been used");
         }
+
+        // The server's password rule (WASA 8 Dec 2026, finding 8: reset took "111111")
+        assertStrongPassword(newPassword, ownerOf(await userRepository.findById(resetTokenRecord.UserId)));
 
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(newPassword, salt);

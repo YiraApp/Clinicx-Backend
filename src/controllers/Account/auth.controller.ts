@@ -96,9 +96,7 @@ export const resetPassword = async (req: Request, res: Response) => {
         if (!token || !newPassword) {
             return res.status(400).json(ApiResponse.error("Token and new password are required"));
         }
-        if (newPassword.length < 6) {
-            return res.status(400).json(ApiResponse.error("Password must be at least 6 characters"));
-        }
+        // The full rule (including the owner's details) is checked in the service (WASA 8 Dec 2026, finding 8)
         const result = await authService.resetPassword(token, newPassword);
         return res.json(ApiResponse.success(result, result.message));
     } catch (error: any) {

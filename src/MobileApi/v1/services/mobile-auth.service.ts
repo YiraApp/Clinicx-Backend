@@ -15,6 +15,7 @@ import { UserRole } from "../../../models/Account/userrole.model.js";
 import { PatientRegistration } from "../../../models/Organizations/patient-registration.model.js";
 import { defaultOrganizationRepository } from "../../../repositories/Organizations/default-organization.repository.js";
 import { HealthcareProvider } from "../../../models/Organizations/healthcare-provider.model.js";
+import { assertStrongPassword, ownerOf } from "../../../utils/password-policy.js";
 
 export class MobileAuthService {
     /**
@@ -389,6 +390,9 @@ export class MobileAuthService {
         if (existingActiveUser) {
             throw new Error("User already exists in Yira. An account with this mobile number already exists. Please login.");
         }
+
+        // The server's password rule (WASA 8 Dec 2026, finding 8)
+        assertStrongPassword(data.password, { ...ownerOf(data), phone: cleanPhone });
 
         // If no user exists or previous user was deleted (IsDeleted = true), create a brand NEW User in DB
         const salt = await bcrypt.genSalt(10);
@@ -1636,6 +1640,9 @@ export class MobileAuthService {
             }
         }
 
+        // The password rule, with the identity as the owner detail, before the OTP is used up (WASA finding 8)
+        assertStrongPassword(newPassword, isEmail ? { email: lookupIdentity } : { phone: lookupIdentity });
+
         // 1. Verify OTP first
         const verification = await otpService.verifyOTP(
             identity,
@@ -1654,6 +1661,7 @@ export class MobileAuthService {
         if (!user) {
             throw new Error("User not found");
         }
+        assertStrongPassword(newPassword, ownerOf(user));
 
         // 3. Update password
         const salt = await bcrypt.genSalt(10);
@@ -1814,6 +1822,8 @@ export class MobileAuthService {
         if (!user) {
             throw new Error("User not found");
         }
+        // Checked before the verification is used up, so a weak password can be corrected (WASA finding 8)
+        assertStrongPassword(newPassword, ownerOf(user));
 
         // One verification allows one password change
         verifiedOtp.UpdatedBy = OTP_CONSUMED_MARKER;

@@ -1,11 +1,14 @@
 import type { Request, Response, NextFunction } from "express";
 import { AppDataSource } from "../config/database.js";
 import { APILog } from "../models/Logs/apilog.model.js";
-import { headersForLog, maskHeadersForLog, maskRequestBodyForLog, maskResponseForLog } from "../utils/log-mask.utils.js";
+import { headersForLog, isLookupPath, maskHeadersForLog, maskRequestBodyForLog, maskResponseForLog } from "../utils/log-mask.utils.js";
 import { resolveRequestIdentity } from "./request-identity.js";
 
 /** Profile share links carry their secret in the path; never store or print it. */
 const redactShareSecrets = (path: string) => path.replace(/(\/shared-profile\/)[^/?#]+/gi, "$1********");
+
+/** The URL for the console: a lookup by mobile or email loses its query and any long number in its path (WASA finding 4). */
+const logUrl = (req: Request): string => isLookupPath(req.path) ? req.path.replace(/\d{6,}/g, "********") : redactShareSecrets(req.originalUrl || req.url || req.path);
 
 /** Responses that carry a share link URL, a shared profile's records, a patient's past-records bundle, or their bills and policies. */
 const isShareRequest = (path: string) => /\/shared-profile\/|\/patient\/share-links|\/past-records|\/patient\/(billing|policies)/i.test(path || "");
@@ -141,8 +144,11 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
     // Capture initial request metadata
     const requestLog = new APILog();
     requestLog.Method = req.method;
-    requestLog.Path = redactShareSecrets(req.path);
-    requestLog.QueryString = JSON.stringify(req.query?.token ? { ...req.query, token: "********" } : req.query);
+    // A lookup by mobile or email keeps neither in the log, from the path or the query (WASA finding 4).
+    requestLog.Path = isLookupPath(req.path) ? redactShareSecrets(req.path).replace(/\d{6,}/g, "********") : redactShareSecrets(req.path);
+    requestLog.QueryString = JSON.stringify(isLookupPath(req.path)
+        ? maskRequestBodyForLog(req.path, { ...req.query })
+        : req.query?.token ? { ...req.query, token: "********" } : req.query);
     requestLog.RequestedOn = requestedOn;
 
     // Capture Network & Device Info
@@ -168,7 +174,7 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
 
 
     const timeStr = new Date().toLocaleTimeString();
-    console.log(`📥 [${timeStr}] ${req.method} ${redactShareSecrets(req.originalUrl || req.url || req.path)} (from ${ip || 'unknown'})`);
+    console.log(`📥 [${timeStr}] ${req.method} ${logUrl(req)} (from ${ip || 'unknown'})`);
     if (process.env.NODE_ENV !== 'production' && requestLog.RequestBody && requestLog.RequestBody !== '{}') {
         console.log(`   Body: ${requestLog.RequestBody}`);
     }
@@ -283,7 +289,7 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
             requestLog.ResponseTimeMs = durationMs;
             requestLog.UpdatedOn = new Date();
 
-            console.log(`📤 [${new Date().toLocaleTimeString()}] ${res.statusCode} ${req.method} ${redactShareSecrets(req.originalUrl || req.url || req.path)} (${durationMs}ms)`);
+            console.log(`📤 [${new Date().toLocaleTimeString()}] ${res.statusCode} ${req.method} ${logUrl(req)} (${durationMs}ms)`);
 
             // Fire and forget
             saveLog();

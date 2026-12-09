@@ -54,6 +54,13 @@ export const maskHeadersForLog = (_path: string, headers: Record<string, unknown
     return masked;
 };
 
+// The account lookups by mobile or email (they moved from the URL to the body: WASA 8 Dec 2026, finding 4).
+const LOOKUP_PATH = /\/(checkprimary|quick-check|check-email|patient-lookup)(\/|$)/i;
+const LOOKUP_MASKED = ["mobile", "phone", "phoneNumber", "email", "name", "identity"];
+
+/** Whether a path is one of the account lookups whose body carries a mobile number or email. */
+export const isLookupPath = (path: string): boolean => LOOKUP_PATH.test(path || "");
+
 export const maskRequestBodyForLog = (path: string, body: unknown): unknown => {
     if (body === null || typeof body !== "object") return body;
     if (isAbdmCallbackPath(path)) {
@@ -61,6 +68,9 @@ export const maskRequestBodyForLog = (path: string, body: unknown): unknown => {
     }
     if (isAbdmPath(path)) {
         return maskDeep(body, new Set([...ALWAYS_MASKED, ...ABDM_MASKED]), 0);
+    }
+    if (isLookupPath(path)) {
+        return maskDeep(body, new Set([...ALWAYS_MASKED, ...LOOKUP_MASKED]), 0);
     }
     // Elsewhere: the top-level password fields, as before.
     const masked: Record<string, unknown> = { ...(body as Record<string, unknown>) };

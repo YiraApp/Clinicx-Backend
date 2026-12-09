@@ -172,7 +172,8 @@ export class UserController {
      */
     async getPrimaryAccount(req: Request, res: Response): Promise<void> {
         try {
-            const { phoneNumber } = req.params;
+            // POST /checkPrimary carries the number in the body, out of URLs and logs (WASA finding 4).
+            const phoneNumber = req.params.phoneNumber || (typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : undefined);
             if (!phoneNumber) {
                 res.status(400).json(ApiResponse.error("Phone number is required."));
                 return;

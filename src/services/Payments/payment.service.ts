@@ -14,6 +14,7 @@ import { Appointment } from "../../models/Appointments/appointment.model.js";
 import { HospitalPaymentConfiguration } from "../../models/Organizations/hospital-payment-configuration.model.js";
 import { AppointmentBill } from "../../models/Payments/appointment-bill.model.js";
 import { IsNull } from "typeorm/index.js";
+import { assertAmount, assertBillAmounts, assertPositiveAmount } from "../../utils/money-validation.js";
 
 // A payment confirms the appointment (and sends the confirmation messages) only while it is still
 // waiting for payment; collecting a balance after the visit must not move it back to Confirmed.
@@ -56,6 +57,8 @@ export class PaymentService {
      * Create a Razorpay order and generate a pending Payment record.
      */
     async createOrder(data: { appointmentId?: number | null; patientId: string; amount: number; providerId?: string; billId?: string; notify?: boolean }) {
+        // 0 or no amount means "the full amount due"; a negative or absurd amount is refused (WASA finding 5).
+        assertAmount(data.amount, "Amount", { optional: true });
         const transactionId = `TXN_${uuidv4().replace(/-/g, "").substring(0, 16).toUpperCase()}`;
 
         // The hospital comes from the appointment, or from the bill for a manual bill that has none
@@ -352,6 +355,7 @@ export class PaymentService {
      * Process cash payment manually and confirm appointment
      */
     async collectManualCash(data: { appointmentId?: number | null; amount: number; patientId: string; providerId?: string; billId?: string; notify?: boolean }) {
+        assertPositiveAmount(data.amount, "Amount");
         const amount = roundMoney(Number(data.amount));
         if (!(amount > 0)) throw new Error("Please enter a valid amount to collect.");
         const transactionId = `CASH_${uuidv4().replace(/-/g, "").substring(0, 16).toUpperCase()}`;
@@ -442,6 +446,7 @@ export class PaymentService {
      * Send payment link via Email, SMS, or WhatsApp selectively
      */
     async sendPaymentLink(data: { appointmentId: number; amount: number; patientId: string; clientUrl?: string; preferChannel?: "whatsapp" | "email" | "sms" }) {
+        assertPositiveAmount(data.amount, "Amount");
         const user = await userRepository.findById(data.patientId);
         if (!user) throw new Error("Patient not found.");
 
@@ -925,6 +930,9 @@ export class PaymentService {
             gstAmount?: number;
         }
     ) {
+        // No negative or absurd price, quantity, discount or GST on a bill (WASA 8 Dec 2026, finding 5).
+        assertBillAmounts(data);
+        assertAmount(data.gstAmount, "GST amount", { optional: true });
         return await appointmentBillRepository.updateBillDetails(billId, data);
     }
 
@@ -951,6 +959,7 @@ export class PaymentService {
         gstPercentage?: number;
     }) {
         if (!data.patientId) throw new Error("Select a patient for the bill.");
+        assertBillAmounts(data);
         const hospitalId = Number(data.hospitalId);
         if (!(hospitalId > 0)) throw new Error("Hospital is required.");
         const patient = await userRepository.findById(data.patientId);

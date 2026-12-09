@@ -116,15 +116,18 @@ export class PatientRegistrationController {
 
     async quickCheck(req: Request, res: Response) {
         try {
-            const mobile = req.query.mobile as string | undefined;
-            const email = req.query.email as string | undefined;
-            const name = req.query.name as string | undefined;
-            const globalSearch = req.query.globalSearch === 'true';
-            
+            // POST carries the mobile, email and name in the body, so they stay out of URLs, browser history
+            // and access logs (WASA 8 Dec 2026, finding 4). GET still reads the query for older clients.
+            const input: any = req.method === "POST" ? (req.body ?? {}) : req.query;
+            const mobile = input.mobile ? String(input.mobile) : undefined;
+            const email = input.email ? String(input.email) : undefined;
+            const name = input.name ? String(input.name) : undefined;
+            const globalSearch = input.globalSearch === true || input.globalSearch === 'true';
+
             const orgId = req.headers["x-org-id"] ? parseInt(req.headers["x-org-id"] as string) : undefined;
             const rawHospId = req.headers["x-hospital-id"] || req.headers["x-hosp-id"];
-            const hospitalId = req.query.hospitalId 
-                ? parseInt(req.query.hospitalId as string) 
+            const hospitalId = input.hospitalId
+                ? parseInt(String(input.hospitalId))
                 : (rawHospId ? parseInt(rawHospId as string) : undefined);
 
             const result = await patientRegistrationService.quickCheck({ mobile, email, name, organizationId: orgId, hospitalId, globalSearch });

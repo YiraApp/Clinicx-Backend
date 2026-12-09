@@ -13,6 +13,7 @@ import { defaultOrganizationRepository } from "../../repositories/Organizations/
 import { zoomService } from "../Common/zoom.service.js";
 import { mailService } from "../Mail/mail.service.js";
 import { slotClosed } from "../../utils/slot-time.utils.js";
+import { assertBookingAmounts } from "../../utils/money-validation.js";
 
 export class AppointmentService {
     async bookAppointmentFromPulse(data: {
@@ -41,6 +42,7 @@ export class AppointmentService {
         customTreatmentPlans?: { name: string; amount: number; description?: string }[];
         discountAmount?: number;
     }, options: { trustedCaller?: boolean } = {}) {
+        assertBookingAmounts(data);
         // 1. Mandatory Mobile Number check
         const rawPhone = data.patientPhone || "";
         const cleanPhone = rawPhone.replace(/[^\d]/g, "");
@@ -512,6 +514,8 @@ export class AppointmentService {
         discountAmount?: number;
         notes?: string;
     }): Promise<Appointment> {
+        // No negative treatment-plan price or discount at booking (WASA 8 Dec 2026, finding 5).
+        assertBookingAmounts(data);
 
         if (!data.orgId || !data.hospitalId) {
             const activeDefault = await defaultOrganizationRepository.getActiveDefault();

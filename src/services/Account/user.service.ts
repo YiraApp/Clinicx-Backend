@@ -12,6 +12,7 @@ import { userRoleRepository } from "../../repositories/Account/userrole.reposito
 import { UserRole } from "../../models/Account/userrole.model.js";
 import type { UpdateUserRequest } from "../../dtos/Request/Account/UpdateUserRequest.js";
 import { generateTemporaryPassword } from "../../utils/password.utils.js";
+import { assertStrongPassword, ownerOf } from "../../utils/password-policy.js";
 import { roleRepository } from "../../repositories/Account/role.repository.js";
 import { organizationRepository } from "../../repositories/Organizations/organization.repository.js";
 import { hospitalRepository } from "../../repositories/Organizations/hospital.repository.js";
@@ -101,6 +102,8 @@ export class UserService implements IUserService {
 
         // 4. Hashing password (auto-generate if missing)
         let passwordToUse = data.Password;
+        // A password the admin typed must meet the server's rule (WASA 8 Dec 2026, finding 8)
+        if (passwordToUse) assertStrongPassword(passwordToUse, ownerOf(data));
         if (!passwordToUse) {
             passwordToUse = generateTemporaryPassword(8);
         }
@@ -779,6 +782,7 @@ export class UserService implements IUserService {
     async updatePassword(userId: string, newPassword: string): Promise<void> {
         const user = await userRepository.findById(userId);
         if (!user) throw new Error("User not found.");
+        assertStrongPassword(newPassword, ownerOf(user));
 
         const salt = await bcrypt.genSalt(10);
         user.PasswordHash = await bcrypt.hash(newPassword, salt);

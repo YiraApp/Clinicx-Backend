@@ -1,13 +1,11 @@
 import { Router } from "express";
 import { labPackageController as c } from "../../controllers/LabPackages/lab-package.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
-import { upload } from "../../middlewares/upload.middleware.js";
-import multer from "multer";
+import { csvUpload, upload } from "../../middlewares/upload.middleware.js";
 
 const labPackageRouter = Router();
 
-// India Post's national directory CSV is larger than the usual 10 MB upload limit
-const directoryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
+// India Post's national directory CSV is larger than the usual 10 MB upload limit: csvUpload allows 100 MB
 
 // Orders: Yira System Admin (all hospitals) and hospital staff (their hospitals); checked in the service
 labPackageRouter.get("/orders", authMiddleware, c.listOrders.bind(c));
@@ -23,7 +21,7 @@ labPackageRouter.put("/app-options", authMiddleware, c.saveAppOptions.bind(c));
 
 // Pincodes for a package: India Post directory by state/district, and live search (Yira System Admin)
 labPackageRouter.get("/pincodes/status", authMiddleware, c.pincodeStatus.bind(c));
-labPackageRouter.post("/pincodes/import", authMiddleware, directoryUpload.single("file"), c.pincodeImport.bind(c));
+labPackageRouter.post("/pincodes/import", authMiddleware, csvUpload.single("file"), c.pincodeImport.bind(c));
 labPackageRouter.post("/pincodes/fetch-series", authMiddleware, c.pincodeFetchSeries.bind(c));
 labPackageRouter.get("/pincodes/states", authMiddleware, c.pincodeStates.bind(c));
 labPackageRouter.get("/pincodes/districts", authMiddleware, c.pincodeDistricts.bind(c));

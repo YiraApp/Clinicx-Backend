@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { headersForLog, maskCredentials, maskHeadersForLog, maskRequestBodyForLog, maskResponseForLog } from "./log-mask.utils.js";
+import { headersForLog, isLookupPath, maskCredentials, maskHeadersForLog, maskRequestBodyForLog, maskResponseForLog } from "./log-mask.utils.js";
 
 test("ABDM request bodies lose the Aadhaar number, OTPs and mobiles, at any depth", () => {
     const masked = maskRequestBodyForLog("/api/abdm/enrolment/verify", {
@@ -125,4 +125,19 @@ test("stored ABDM bodies lose credentials but keep their shape", () => {
 test("a refused ABDM callback keeps our own refusal message in the log", () => {
     const logged = maskResponseForLog("/api/v3/hip/token/on-generate-token", JSON.stringify({ error: { message: 'This call came from ABDM client "gateway"' } }));
     assert.deepEqual(JSON.parse(logged).error, { message: 'This call came from ABDM client "gateway"' });
+});
+
+test("account lookups keep no mobile number, email or name in the log (WASA 8 Dec 2026, finding 4)", () => {
+    assert.equal(isLookupPath("/api/patients/quick-check"), true);
+    assert.equal(isLookupPath("/api/Account/checkPrimary"), true);
+    assert.equal(isLookupPath("/api/users/check-email"), true);
+    assert.equal(isLookupPath("/api/public/patient-lookup/send-otp"), true);
+    assert.equal(isLookupPath("/api/patients"), false);
+    const masked = maskRequestBodyForLog("/api/patients/quick-check", { mobile: "9000000001", email: "a@b.c", name: "Some One", globalSearch: true }) as any;
+    assert.equal(masked.mobile, "********");
+    assert.equal(masked.email, "********");
+    assert.equal(masked.name, "********");
+    assert.equal(masked.globalSearch, true);
+    const primary = maskRequestBodyForLog("/api/Account/checkPrimary", { phoneNumber: "9000000001" }) as any;
+    assert.equal(primary.phoneNumber, "********");
 });

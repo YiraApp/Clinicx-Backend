@@ -1,5 +1,6 @@
 import { treatmentPlanRepository, isActivePlan } from "../../repositories/Payments/treatment-plan.repository.js";
 import { TreatmentPlan } from "../../models/Payments/treatment-plan.model.js";
+import { assertAmount, pickField } from "../../utils/money-validation.js";
 
 export class TreatmentPlanService {
     /** activeOnly: for booking, where an Inactive plan must not be offered. */
@@ -24,10 +25,13 @@ export class TreatmentPlanService {
     }
 
     async createPlan(data: Partial<TreatmentPlan>): Promise<TreatmentPlan> {
+        // A plan's price can never be negative or absurd (WASA 8 Dec 2026, finding 5: a -500 plan was saved).
+        assertAmount(pickField(data, "Amount", "amount"), "Price", { optional: true });
         return await treatmentPlanRepository.createPlan(data);
     }
 
     async updatePlan(planId: string, data: Partial<TreatmentPlan>): Promise<TreatmentPlan> {
+        assertAmount(pickField(data, "Amount", "amount"), "Price", { optional: true });
         const updated = await treatmentPlanRepository.updatePlan(planId, data);
         if (!updated) {
             throw new Error("Treatment plan not found or already deleted");

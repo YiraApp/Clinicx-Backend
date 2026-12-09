@@ -38,6 +38,8 @@ userRouter.post("/updateUser", userSaveGuard, userController.updateUser.bind(use
  */
 // Says whether a phone number has an account, and its roles: staff only.
 userRouter.get("/checkPrimary/:phoneNumber", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
+// The same lookup with the number in the body, out of URLs and logs (WASA 8 Dec 2026, finding 4).
+userRouter.post("/checkPrimary", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
 
 /**
  * Check if an email is available or belongs to another primary user account.

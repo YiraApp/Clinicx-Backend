@@ -10,10 +10,13 @@ import { healthcareProviderScheduleSlotRepository } from "../../repositories/Org
 import { HealthcareProviderScheduleSlot } from "../../models/Organizations/healthcare-provider-schedule-slot.model.js";
 import { defaultOrganizationRepository } from "../../repositories/Organizations/default-organization.repository.js";
 import { User } from "../../models/Account/user.model.js";
+import { assertConsultationFees } from "../../utils/money-validation.js";
 import { Not } from "typeorm/index.js";
 
 export class HealthcareProviderService {
     async onboardProvider(data: any): Promise<any> {
+        // A consultation fee is never negative or absurd (WASA 8 Dec 2026, finding 5).
+        assertConsultationFees(data);
         return await AppDataSource.transaction(async (manager) => {
             // 1. Resolve Primary Account (Prioritize provided ID from frontend)
             const providedUserId = data.userId;
@@ -328,6 +331,7 @@ export class HealthcareProviderService {
     }
 
     async updateProvider(id: number, data: any): Promise<any> {
+        assertConsultationFees(data);
         const provider = await healthcareProviderRepository.getDoctorById(id);
         if (!provider) throw new Error("Doctor not found.");
 

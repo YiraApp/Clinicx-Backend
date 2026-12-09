@@ -2,7 +2,7 @@ import { Router } from "express";
 import { mobilePatientDietController } from "../controllers/patient-diet.controller.js";
 import { dietController } from "../../../controllers/Diet/diet.controller.js";
 import { authMiddleware, optionalAuthMiddleware } from "../../../middlewares/auth.middleware.js";
-import { upload } from "../../../middlewares/upload.middleware.js";
+import { photoUpload } from "../../../middlewares/upload.middleware.js";
 
 const mobileDietRouter = Router();
 
@@ -17,7 +17,7 @@ mobileDietRouter.delete("/my-plans/:planId", authMiddleware, mobilePatientDietCo
 mobileDietRouter.put("/my-plans/:planId/status", authMiddleware, mobilePatientDietController.setMyPlanStatus.bind(mobilePatientDietController));
 mobileDietRouter.get("/my-plans/:planId/logs", authMiddleware, mobilePatientDietController.getMealLogs.bind(mobilePatientDietController));
 mobileDietRouter.put("/my-plans/:planId/logs", authMiddleware, mobilePatientDietController.saveMealLog.bind(mobilePatientDietController));
-mobileDietRouter.post("/my-plans/:planId/logs/photo", authMiddleware, upload.single("photo"), mobilePatientDietController.uploadMealPhoto.bind(mobilePatientDietController));
+mobileDietRouter.post("/my-plans/:planId/logs/photo", authMiddleware, photoUpload.single("photo"), mobilePatientDietController.uploadMealPhoto.bind(mobilePatientDietController));
 
 // Doctor Mobile Master Food & Template Endpoints (Optional auth so token attaches if present)
 mobileDietRouter.get("/foods", optionalAuthMiddleware, dietController.searchFoods.bind(dietController));

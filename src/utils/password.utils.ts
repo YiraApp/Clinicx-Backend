@@ -1,6 +1,10 @@
 /**
  * Utility for password generation and management.
  */
+import { randomInt } from "node:crypto";
+
+/** A random character from a set, from the cryptographic generator (Math.random is guessable). */
+const pick = (chars: string) => chars.charAt(randomInt(chars.length));
 
 /**
  * Generates a random temporary password.
@@ -18,14 +22,14 @@ export const generateTemporaryPassword = (length: number = 6): string => {
     let password = "CX"; // Prefix
     
     // Ensure at least one of each for better strength
-    password += uppercase.charAt(Math.floor(Math.random() * uppercase.length));
-    password += lowercase.charAt(Math.floor(Math.random() * lowercase.length));
-    password += numbers.charAt(Math.floor(Math.random() * numbers.length));
-    password += special.charAt(Math.floor(Math.random() * special.length));
+    password += pick(uppercase);
+    password += pick(lowercase);
+    password += pick(numbers);
+    password += pick(special);
     
     // Fill the rest
     for (let i = 0; i < length - 4; i++) {
-        password += all.charAt(Math.floor(Math.random() * all.length));
+        password += pick(all);
     }
     
     // Shuffle the characters (optional but better)

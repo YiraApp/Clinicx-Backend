@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { verificationController } from "../../controllers/Appointments/verification.controller.js";
 import { authMiddleware } from "../../middlewares/auth.middleware.js";
-import multer from "multer";
+import { upload } from "../../middlewares/upload.middleware.js";
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
+// The shared upload checks each file's type and signature (WASA 8 Dec 2026, finding 6)
 
 // All verification routes are protected
 router.use(authMiddleware);

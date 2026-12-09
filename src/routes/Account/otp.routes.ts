@@ -19,5 +19,7 @@ otpRouter.post("/verifyOTP", authMiddleware, otpController.verifyOTP.bind(otpCon
 // Public check for account existence
 // Says whether a phone number has an account, and its roles: staff only (onboarding pages).
 otpRouter.get("/checkPrimary/:phoneNumber", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
+// The same lookup with the number in the body, out of URLs and logs (WASA 8 Dec 2026, finding 4).
+otpRouter.post("/checkPrimary", staffJwtMiddleware, userController.getPrimaryAccount.bind(userController));
 
 export { otpRouter };

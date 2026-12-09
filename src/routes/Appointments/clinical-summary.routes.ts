@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { clinicalSummaryController } from "../../controllers/Appointments/clinical-summary.controller.js";
 import { postVisitController } from "../../controllers/Appointments/post-visit.controller.js";
-import multer from "multer";
+import { upload } from "../../middlewares/upload.middleware.js";
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
+// The shared upload checks each file's type and signature (WASA 8 Dec 2026, finding 6)
 
 // Get raw clinical summary data for generation
 router.get("/:appointmentId", clinicalSummaryController.getSummary);
