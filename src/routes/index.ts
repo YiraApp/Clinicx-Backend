@@ -46,10 +46,13 @@ import { m2CallbackRouter } from "./Abdm/abdm-callback.routes.js";
 import { hospitalLabTestRouter } from "./Organizations/hospital-lab-test.routes.js";
 import { labPackageRouter } from "./LabPackages/lab-package.routes.js";
 import { questionnaireRouter } from "./Organizations/questionnaire.routes.js";
+import { publicRouter } from "./Public/public.routes.js";
 
 const router = Router();
 
 // Routes
+// The signed-out pages' data, display fields only (WASA 8 Dec 2026, finding 1).
+router.use("/public", publicRouter);
 router.use("/auth", authRouter);
 router.use("/roles", rolesRouter);
 router.use("/users", userRouter);

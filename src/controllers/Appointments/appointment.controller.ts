@@ -1,11 +1,44 @@
 import { Request, Response } from "express";
 import { appointmentService } from "../../services/Appointments/appointment.service.js";
 import { ApiResponse } from "../../utils/response.utils.js";
+import { signedInCallerId } from "../../middlewares/signed-in-caller.js";
+import { mobile10, verifyLookupToken } from "../../services/Public/public-data.js";
+
+/** Whether any account (primary or family member) uses this mobile number. */
+const mobileHasAccount = async (mobile: string): Promise<boolean> => {
+    if (mobile.length !== 10) return false;
+    const { AppDataSource } = await import("../../config/database.js");
+    const rows = await AppDataSource.query(
+        `SELECT TOP 1 1 AS found FROM Users WHERE IsDeleted = 0 AND RIGHT(REPLACE(PhoneNumber, ' ', ''), 10) = @0`,
+        [mobile]
+    );
+    return Array.isArray(rows) && rows.length > 0;
+};
 
 export class AppointmentController {
+    /**
+     * The public booking page books signed out. A visitor books for a profile already on a mobile number
+     * (or for a new family member under it) only after proving that number with an OTP: the patient
+     * lookup token from /api/public/patient-lookup/verify. A number with no account books as new.
+     */
     async bookFromPulse(req: Request, res: Response) {
         try {
-            const result = await appointmentService.bookAppointmentFromPulse(req.body);
+            const body = { ...(req.body ?? {}) };
+            const lookupToken = body.lookupToken;
+            delete body.lookupToken;
+
+            const callerId = await signedInCallerId(req);
+            if (!callerId) {
+                const mobile = mobile10(body.patientPhone);
+                if (!verifyLookupToken(lookupToken, mobile)) {
+                    const namesProfile = Boolean(body.userId || body.parentUserId || body.ParentUserId);
+                    if (namesProfile || await mobileHasAccount(mobile)) {
+                        return res.status(401).json(ApiResponse.error("This mobile number already has an account. Verify it with the OTP to book."));
+                    }
+                }
+            }
+
+            const result = await appointmentService.bookAppointmentFromPulse(body, { trustedCaller: Boolean(callerId) });
             return res.status(201).json(ApiResponse.success(result, "Patient verified/registered, assigned to hospital, and appointment booked successfully."));
         } catch (error: any) {
             return res.status(400).json(ApiResponse.error(error.message));

@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifyAccessToken, type TokenPayload } from "../utils/jwt.utils.js";
+import { mobile10, verifyLookupToken } from "../services/Public/public-data.js";
 
 /**
  * Who may call POST /api/users/updateUser, and for what.
@@ -14,6 +15,9 @@ import { verifyAccessToken, type TokenPayload } from "../utils/jwt.utils.js";
  * - A signed-in patient: themselves and their own family members only, Patient role only.
  * - Signed out: a brand-new patient only. No existing account (by id, phone or email) is changed and no
  *   one is added under another account.
+ * - Signed out with a patient lookup token (the visitor proved the mobile number with an OTP, from
+ *   /api/public/patient-lookup/verify): also the profiles on that number, and new family members under
+ *   them. Nothing on another number.
  *
  * For everyone but the admins the password, status and role-removal fields are dropped, and the target's
  * sessions are kept.
@@ -30,9 +34,11 @@ export interface UserSaveChecks {
     roleNamesOf(userId: string): Promise<string[]>;
     /** The role name for a role id, or null when there is none. */
     roleNameOfId(roleId: string): Promise<string | null>;
-    findUser(id: string): Promise<{ Id: string; ParentUserId?: string | null } | null>;
-    findPrimaryByPhone(phone: string): Promise<{ Id: string } | null>;
-    findPrimaryByEmail(email: string): Promise<{ Id: string } | null>;
+    findUser(id: string): Promise<{ Id: string; ParentUserId?: string | null; PhoneNumber?: string | null } | null>;
+    findPrimaryByPhone(phone: string): Promise<{ Id: string; PhoneNumber?: string | null } | null>;
+    findPrimaryByEmail(email: string): Promise<{ Id: string; PhoneNumber?: string | null } | null>;
+    /** The mobile number a patient lookup token proves for this request's PhoneNumber, or null. */
+    verifyLookup?(token: unknown, phone: unknown): string | null;
 }
 
 const databaseChecks: UserSaveChecks = {
@@ -76,6 +82,8 @@ const databaseChecks: UserSaveChecks = {
         const { userRepository } = await import("../repositories/Account/user.repository.js");
         return await userRepository.findPrimaryByEmail(email);
     },
+
+    verifyLookup: verifyLookupToken,
 };
 
 const sameId = (a: unknown, b: unknown) => !!a && !!b && String(a).toLowerCase() === String(b).toLowerCase();
@@ -104,7 +112,7 @@ const onlyPatientRoles = async (body: any, checks: UserSaveChecks): Promise<bool
 };
 
 /** The existing account updateUser would change, as userService.updateUser finds it; null when it creates one. */
-const existingTarget = async (body: any, checks: UserSaveChecks): Promise<{ Id: string; ParentUserId?: string | null } | null> => {
+const existingTarget = async (body: any, checks: UserSaveChecks): Promise<{ Id: string; ParentUserId?: string | null; PhoneNumber?: string | null } | null> => {
     if (body?.Id) return await checks.findUser(String(body.Id));
     if (isSecondaryRelation(body)) return null;
     if (body?.PhoneNumber) {
@@ -134,6 +142,8 @@ export const createUserSaveGuard = (checks: UserSaveChecks = databaseChecks) =>
     async (req: Request, res: Response, next: NextFunction) => {
         try {
             const body: any = req.body ?? {};
+            const lookupToken = body.lookupToken;
+            delete body.lookupToken;
             const authHeader = req.headers.authorization;
             const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 
@@ -172,12 +182,25 @@ export const createUserSaveGuard = (checks: UserSaveChecks = databaseChecks) =>
                     return refuse(res, 403, "You can change your own details and your family members' only.");
                 }
             } else {
-                // Signed out: a brand-new patient only.
-                if (body?.Id || isSecondaryRelation(body)) {
-                    return refuse(res, 401, "Sign in to change an account or add a family member.");
-                }
-                if (target) {
-                    return refuse(res, 409, "This mobile number or email is already registered. Sign in, or ask the clinic's front desk to register you.");
+                const verifiedMobile = checks.verifyLookup ? checks.verifyLookup(lookupToken, body?.PhoneNumber) : null;
+                if (verifiedMobile) {
+                    // Signed out, but the visitor proved this mobile number with an OTP: the profiles on
+                    // that number and new family members under them, nothing on another number.
+                    const onVerifiedMobile = (user: { PhoneNumber?: string | null } | null) =>
+                        !!user && mobile10(user.PhoneNumber) === verifiedMobile;
+                    const notOnMobile = "You can change only the profiles on the mobile number you verified.";
+                    if (target && !onVerifiedMobile(target)) return refuse(res, 403, notOnMobile);
+                    if (body?.ParentUserId && !onVerifiedMobile(await checks.findUser(String(body.ParentUserId)))) {
+                        return refuse(res, 403, notOnMobile);
+                    }
+                } else {
+                    // Signed out: a brand-new patient only.
+                    if (body?.Id || isSecondaryRelation(body)) {
+                        return refuse(res, 401, "Sign in to change an account or add a family member.");
+                    }
+                    if (target) {
+                        return refuse(res, 409, "This mobile number or email is already registered. Sign in, or ask the clinic's front desk to register you.");
+                    }
                 }
             }
 

@@ -40,7 +40,7 @@ export class AppointmentService {
         treatmentPlanIds?: string[];
         customTreatmentPlans?: { name: string; amount: number; description?: string }[];
         discountAmount?: number;
-    }) {
+    }, options: { trustedCaller?: boolean } = {}) {
         // 1. Mandatory Mobile Number check
         const rawPhone = data.patientPhone || "";
         const cleanPhone = rawPhone.replace(/[^\d]/g, "");
@@ -150,7 +150,9 @@ export class AppointmentService {
                     } else {
                         targetUser = candidate;
                     }
-                } else if (!isBookingForDependent) {
+                } else if (!isBookingForDependent && options.trustedCaller) {
+                    // Only a signed-in caller may name a profile outside this mobile number's family; a
+                    // signed-out visitor proved this number only.
                     targetUser = await userRepo.findOne({ where: { Id: data.userId, IsDeleted: false } });
                 }
             }

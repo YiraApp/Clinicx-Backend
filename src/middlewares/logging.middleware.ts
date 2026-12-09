@@ -12,8 +12,9 @@ const isShareRequest = (path: string) => /\/shared-profile\/|\/patient\/share-li
 
 const apiLogRepository = AppDataSource.getRepository(APILog);
 
-// The public booking pages only read these. Changing them needs a signed-in user.
-const READ_ONLY_PUBLIC_PREFIXES = ["/api/hospitals", "/api/providers", "/api/default-organization", "/api/default-organizations", "/api/payments/hospital-configuration"];
+// Public for reads only: the mobile app and the public pages read diet foods and templates; changing
+// them needs a signed-in user.
+const READ_ONLY_PUBLIC_PREFIXES = ["/api/diet/foods", "/api/diet/templates", "/v1/api/diet/foods", "/v1/api/diet/templates"];
 
 /** Requests under a public prefix that the public pages never make. */
 function isStaffOnlyRequest(method: string, path: string): boolean {
@@ -34,28 +35,26 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
     const fullPath = req.path;
     const requestedOn = new Date();
 
-    // Whitelist for public endpoints that skip JWT validation
+    // Whitelist for public endpoints that skip JWT validation.
+    // WASA (8 Dec 2026, finding 1): /api/hospitals, /api/providers, /api/roles, /api/default-organization(s),
+    // /api/payments/hospital-configuration and /api/patients/quick-check were listed here and answered
+    // anyone with whole records. They need a login now; the signed-out pages read /api/public instead,
+    // which returns display fields only.
     const publicRoutes = [
+        "/api/public/",
         "/api/auth/login",
         "/api/auth/refresh",
         "/api/auth/register",
         "/api/auth/forgot-password",
         "/api/auth/reset-password",
         "/api/auth/validate-reset-token",
-        "/api/default-organizations/active",
-        "/api/default-organization",
-        "/api/default-organizations",
-        "/api/hospitals",
-        "/api/payments/hospital-configuration",
         "/api/payments/create-order",
         "/api/payments/verify",
         "/api/appointments/book",
         "/api/appointments/book-from-pulse",
-        "/api/providers",
         "/api/users/sendOTP",
         "/api/users/verifyOTP",
         "/health",
-        "/api/roles",
         "/api/consent/request",
         "/api/consent/data",
         "/api/consent/submit",
@@ -65,15 +64,12 @@ export const loggingMiddleware = async (req: Request, res: Response, next: NextF
         "/api/clinical-summary/share",
         "/api/patients/registration-link",
         "/api/patients/register",
-        "/api/patients/quick-check",
         "/api/patients/next-token",
         "/api/users/check-email",
         // The self-registration pages save new patients signed out; user-save-guard.ts checks the token
-        // itself and limits a signed-out call to creating a brand-new patient.
+        // itself and limits a signed-out call to creating a brand-new patient, or to a mobile number the
+        // visitor proved with an OTP (patient lookup token).
         "/api/users/updateUser",
-        "/api/default-organization",
-        "/api/default-organizations",
-        "/api/appointments/book-from-pulse",
         "/api/v1/mobile/auth/signup-otp",
         "/api/v1/mobile/auth/register",
         "/api/v1/mobile/auth/login",

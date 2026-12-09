@@ -67,12 +67,12 @@ export const ATTEMPT_RULES: AttemptRule[] = [
     { name: "login", paths: ["/api/auth/login", "/v1/api/auth/login"], windowMs: 15 * MINUTES, perIp: 50, perAccount: 10 },
     {
         name: "otp-send",
-        paths: ["/api/users/sendotp", "/v1/api/auth/sendotp", "/v1/api/auth/resend-otp", "/v1/api/auth/signup-otp", "/api/auth/forgot-password", "/v1/api/auth/forgot_password"],
+        paths: ["/api/users/sendotp", "/v1/api/auth/sendotp", "/v1/api/auth/resend-otp", "/v1/api/auth/signup-otp", "/api/auth/forgot-password", "/v1/api/auth/forgot_password", "/api/public/patient-lookup/send-otp"],
         windowMs: 15 * MINUTES, perIp: 60, perAccount: 5,
     },
     {
         name: "otp-verify",
-        paths: ["/api/users/verifyotp", "/v1/api/auth/verify_otp", "/v1/api/auth/verify-login", "/api/auth/validate-reset-token", "/api/auth/reset-password", "/v1/api/auth/reset_password", "/v1/api/auth/change_password"],
+        paths: ["/api/users/verifyotp", "/v1/api/auth/verify_otp", "/v1/api/auth/verify-login", "/api/auth/validate-reset-token", "/api/auth/reset-password", "/v1/api/auth/reset_password", "/v1/api/auth/change_password", "/api/public/patient-lookup/verify"],
         windowMs: 15 * MINUTES, perIp: 60, perAccount: 10,
     },
     { name: "register", paths: ["/api/auth/register", "/v1/api/auth/register"], windowMs: 15 * MINUTES, perIp: 30 },

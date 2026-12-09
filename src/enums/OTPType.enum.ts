@@ -19,5 +19,6 @@ export enum OTPPurpose {
     PHONE_CHANGE = 'PHONE_CHANGE',          // Changing registered phone number
     EMAIL_CHANGE = 'EMAIL_CHANGE',          // Changing registered email
     ACCOUNT_UNLOCK = 'ACCOUNT_UNLOCK',      // Unlock account after failed login attempts
-    SENSITIVE_OPERATION = 'SENSITIVE_OPERATION' // For critical operations like payment/security changes
+    SENSITIVE_OPERATION = 'SENSITIVE_OPERATION', // For critical operations like payment/security changes
+    PATIENT_LOOKUP = 'PATIENT_LOOKUP'       // A signed-out page proving the visitor holds a mobile number before it lists that number's profiles
 }
