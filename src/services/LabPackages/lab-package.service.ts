@@ -503,6 +503,35 @@ export class LabPackageService {
     }
 
     /**
+     * One package, for a link someone shared from the app: shown wherever the patient is.
+     * Bookable as hospitalsForPackage allows: its hospitals that take online payment, or, when
+     * the package isn't offered in the patient's pincode, only the default hospital.
+     * `package` is null when the package is gone or not shown in the app.
+     */
+    async oneForPatient(userId: string, packageId: number, pincodeInput?: string | null) {
+        const typed = String(pincodeInput || "").replace(/\D/g, "");
+        if (typed && typed.length !== 6) throw new Error("Enter a 6-digit pincode.");
+        const pincode = typed || (await this.savedPincode(userId));
+        if (!Number.isInteger(packageId) || packageId <= 0) return { pincode, package: null, offeredHere: false };
+
+        const pkg = await this.repo.findOne({ where: { Id: packageId, IsDeleted: false, IsActive: true, ShowInMobileApp: true } });
+        if (!pkg) return { pincode, package: null, offeredHere: false };
+        const linked = (await this.hospitalsByPackage([pkg.Id])).get(pkg.Id) || [];
+        const payable = await this.payableHospitalIds(linked.map(h => h.id));
+        let bookable = linked.filter(h => payable.has(h.id));
+        const offeredHere = this.servesPincode(pkg, pincode);
+        if (!offeredHere) {
+            const def = await this.defaultHospital();
+            bookable = def ? bookable.filter(h => h.id === def.id) : [];
+        }
+        return {
+            pincode,
+            package: { ...this.toDto(pkg, bookable), pincodes: undefined, hospitalCount: bookable.length },
+            offeredHere
+        };
+    }
+
+    /**
      * The package's hospitals that take online payment; those in the patient's pincode first. A
      * package not offered in the pincode is shown only from the default hospital, so only that one.
      */

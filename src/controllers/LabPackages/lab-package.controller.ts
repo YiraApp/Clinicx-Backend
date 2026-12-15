@@ -281,7 +281,13 @@ export class LabPackageController {
 
     async patientPackages(req: Request, res: Response) {
         try {
-            const data = await labPackageService.listForPatient(requesterOf(req), req.body?.pincode ?? (req.query.pincode as string | undefined));
+            const pincode = req.body?.pincode ?? (req.query.pincode as string | undefined);
+            // A package link someone shared: that one package, wherever the patient is
+            if (req.body?.packageId != null) {
+                const one = await labPackageService.oneForPatient(requesterOf(req), Number(req.body.packageId), pincode);
+                return res.json(ApiResponse.success(one, "Lab package fetched."));
+            }
+            const data = await labPackageService.listForPatient(requesterOf(req), pincode);
             return res.json(ApiResponse.success(data, "Lab packages fetched."));
         } catch (error: any) {
             return fail(res, error);
