@@ -706,9 +706,13 @@ async function familyHospitalLinks(userIds: (string | null)[], hospitalIds: numb
     return new Set(rows.map((r) => Number(r.HospitalId)));
 }
 
+/** Builds that send exactHospital ask for the hospital they mean, so they are never swapped. */
+const asksForExactHospital = (req: Request) =>
+    String(req.query?.exactHospital ?? req.body?.exactHospital ?? "").toLowerCase() === "true";
+
 /** The hospitals whose doctors answer a request for [hospitalId] (see APP_SWAPPED_HOSPITAL_ID). */
 async function hospitalsToList(req: Request, hospitalId: number): Promise<number[]> {
-    if (hospitalId !== APP_SWAP_TARGET_HOSPITAL_ID) return [hospitalId];
+    if (hospitalId !== APP_SWAP_TARGET_HOSPITAL_ID || asksForExactHospital(req)) return [hospitalId];
     try {
         const links = await familyHospitalLinks(
             [actingProfileId(req), tokenActorId(req)],

@@ -347,18 +347,19 @@ export class MobileAppointmentService {
                 provider = await hpRepo.findOne({ where: { Id: providerIdNum, IsDeleted: false } });
                 if (provider && provider.UserId) {
                     doctorUserId = provider.UserId;
+                    // A provider row is one doctor at one hospital: use their row at the booked hospital
+                    if (Number(provider.HospitalId) !== Number(data.hospitalId)) {
+                        provider = await healthcareProviderRepository.findByUserIdAndHospital(doctorUserId, data.hospitalId);
+                    }
                 }
             }
         }
 
-        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(doctorUserId)) {
-            const firstHp = await hpRepo.findOne({
-                where: { HospitalId: data.hospitalId, IsDeleted: false, Status: true }
-            });
-            if (firstHp && firstHp.UserId) {
-                doctorUserId = firstHp.UserId;
-                provider = firstHp;
-            }
+        // The appointment is filed under this hospital, so the doctor must work there. Older app
+        // builds could list another hospital's doctor, and this used to book them anyway (or,
+        // with no doctor found, the hospital's first doctor).
+        if (!provider) {
+            throw new Error("This doctor doesn't see patients at the chosen hospital. Please choose the doctor again.");
         }
 
         const providerIdNum = provider ? provider.Id : (Number(data.doctorId) || 1);
