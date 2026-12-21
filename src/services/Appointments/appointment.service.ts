@@ -50,16 +50,16 @@ export class AppointmentService {
             throw new Error("Patient mobile number is required to allocate or register the patient.");
         }
 
-        // 1b. Mandatory Email check & format validation
+        // 1b. Optional Email check & format validation (only when provided)
         const rawEmail = (data.patientEmail || (data as any).email || "").trim();
-        if (!rawEmail) {
-            throw new Error("Patient email address is required.");
+        let cleanEmail: string | null = null;
+        if (rawEmail) {
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!emailRegex.test(rawEmail)) {
+                throw new Error("Please provide a valid email address.");
+            }
+            cleanEmail = rawEmail.toLowerCase();
         }
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(rawEmail)) {
-            throw new Error("Please provide a valid email address.");
-        }
-        const cleanEmail = rawEmail.toLowerCase();
 
         if (!data.orgId || !data.hospitalId) {
             const activeDefault = await defaultOrganizationRepository.getActiveDefault();
@@ -81,23 +81,25 @@ export class AppointmentService {
         const userRepo = AppDataSource.getRepository(User);
         const last10Digits = cleanPhone.slice(-10);
 
-        // 1c. Prevent duplicate emails across different primary users
-        const usersWithEmail = await userRepo.createQueryBuilder("u")
-            .where("u.IsDeleted = 0")
-            .andWhere("u.IsPrimary = 1")
-            .andWhere("LOWER(u.Email) = :email", { email: cleanEmail })
-            .getMany();
+        // 1c. Prevent duplicate emails across different primary users (when email is provided)
+        if (cleanEmail) {
+            const usersWithEmail = await userRepo.createQueryBuilder("u")
+                .where("u.IsDeleted = 0")
+                .andWhere("u.IsPrimary = 1")
+                .andWhere("LOWER(u.Email) = :email", { email: cleanEmail })
+                .getMany();
 
-        if (usersWithEmail.length > 0) {
-            const belongsToDifferentPrimary = usersWithEmail.some(u => {
-                const uPhone = (u.PhoneNumber || "").replace(/\D/g, "").slice(-10);
-                if (uPhone && uPhone === last10Digits) return false;
-                if (data.userId && u.Id.toLowerCase() === data.userId.toLowerCase()) return false;
-                return true;
-            });
+            if (usersWithEmail.length > 0) {
+                const belongsToDifferentPrimary = usersWithEmail.some(u => {
+                    const uPhone = (u.PhoneNumber || "").replace(/\D/g, "").slice(-10);
+                    if (uPhone && uPhone === last10Digits) return false;
+                    if (data.userId && u.Id.toLowerCase() === data.userId.toLowerCase()) return false;
+                    return true;
+                });
 
-            if (belongsToDifferentPrimary) {
-                throw new Error("This email is already registered with another account. Please use a different email address.");
+                if (belongsToDifferentPrimary) {
+                    throw new Error("This email is already registered with another account. Please use a different email address.");
+                }
             }
         }
 
@@ -212,9 +214,9 @@ export class AppointmentService {
             targetUser.LastName = nameParts.slice(1).join(" ") || "";
             const providedEmail = (data.patientEmail || (data as any).email || "").trim();
             if (providedEmail.length > 0) {
-                targetUser.Email = providedEmail;
+                targetUser.Email = providedEmail.toLowerCase();
             } else if (targetUser.Email && targetUser.Email.includes("@yira.ai")) {
-                targetUser.Email = "";
+                targetUser.Email = null;
             }
             await userRepo.update(targetUser.Id, {
                 FirstName: targetUser.FirstName,
