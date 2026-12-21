@@ -288,7 +288,8 @@ export class PrescriptionPdfService {
 
                 const headerTextX = margin + logoSlot + 10;
                 const badgeWidth = 120;
-                const headerTextWidth = contentWidth - logoSlot - 10 - badgeWidth - 8;
+                const showTopBadge = data.kind === "medicalRecord";
+                const headerTextWidth = contentWidth - logoSlot - 10 - (showTopBadge ? badgeWidth + 8 : 0);
 
                 // Hospital Name (Real Only, blank if not available: nothing missing is printed as "NA")
                 const hospName = (data.hospital.name && data.hospital.name.trim()) ? data.hospital.name.trim() : "";
@@ -323,16 +324,18 @@ export class PrescriptionPdfService {
                    .text(contactLine, headerTextX, doc.y + 3, { width: headerTextWidth });
                 const headerBottom = doc.y;
 
-                // Top Right Badge: DIGITAL PRESCRIPTION (NABH removed)
-                const badgeX = pageWidth - margin - badgeWidth;
-                const badgeY = cursorY + 8;
+                // Top Right Badge: shown only for Medical Records (DIGITAL PRESCRIPTION badge removed)
+                if (showTopBadge) {
+                    const badgeX = pageWidth - margin - badgeWidth;
+                    const badgeY = cursorY + 8;
 
-                doc.roundedRect(badgeX, badgeY, badgeWidth, 22, 4)
-                   .fillAndStroke("#EFF6FF", "#BFDBFE");
-                doc.fontSize(8)
-                   .fillColor("#1E40AF")
-                   .font("Helvetica-Bold")
-                   .text(data.kind === "medicalRecord" ? "MEDICAL RECORD" : "DIGITAL PRESCRIPTION", badgeX, badgeY + 7, { width: badgeWidth, align: "center" });
+                    doc.roundedRect(badgeX, badgeY, badgeWidth, 22, 4)
+                       .fillAndStroke("#EFF6FF", "#BFDBFE");
+                    doc.fontSize(8)
+                       .fillColor("#1E40AF")
+                       .font("Helvetica-Bold")
+                       .text("MEDICAL RECORD", badgeX, badgeY + 7, { width: badgeWidth, align: "center" });
+                }
 
                 // Divider line below the logo, or below the hospital's details when they run longer
                 cursorY = Math.max(86, Math.ceil(headerBottom) + 8);
@@ -379,14 +382,15 @@ export class PrescriptionPdfService {
                     ? data.prescription.appointmentId.trim()
                     : "";
 
-                // A prescription written outside a booked visit says so, instead of "Appt ID: #NA".
-                doc.fontSize(8)
-                   .font(rawApptId ? "Helvetica-Bold" : "Helvetica")
-                   .fillColor(rawApptId ? "#0284C7" : "#64748B")
-                   .text(rawApptId ? `Appt ID: #${rawApptId}` : "Without appointment", margin + 370, cursorY + 6, {
-                       width: contentWidth - 380,
-                       align: "right"
-                   });
+                if (rawApptId) {
+                    doc.fontSize(8)
+                       .font("Helvetica-Bold")
+                       .fillColor("#0284C7")
+                       .text(`Appt ID: #${rawApptId}`, margin + 370, cursorY + 6, {
+                           width: contentWidth - 380,
+                           align: "right"
+                       });
+                }
 
                 cursorY += 28;
 
