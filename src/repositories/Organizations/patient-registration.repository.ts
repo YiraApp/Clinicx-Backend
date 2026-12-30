@@ -1,4 +1,5 @@
 import { AppDataSource } from "../../config/database.js";
+import { DUMP_DATA_ORGANIZATION_TYPE } from "../../services/Appointments/dump-data-details.service.js";
 import { Appointment } from "../../models/Appointments/appointment.model.js";
 import { AppointmentStatus } from "../../enums/appointments.js";
 import { PatientRegistration } from "../../models/Organizations/patient-registration.model.js";
@@ -127,6 +128,7 @@ export class PatientRegistrationRepository {
         // Batch-load total and completed appointment counts for each patient in the current org/hospital context
         const totalVisitsMap = new Map<string, number>();
         const completedVisitsMap = new Map<string, number>();
+        const lastVisitMap = new Map<string, string | null>();
         if (userIds.length > 0) {
             const appointmentQuery = AppDataSource.getRepository(Appointment)
                 .createQueryBuilder("a")
@@ -134,6 +136,7 @@ export class PatientRegistrationRepository {
                 // Cancelled and rejected bookings are not visits.
                 .addSelect("SUM(CASE WHEN LOWER(COALESCE(a.Status, '')) IN ('cancelled', 'canceled', 'rejected') THEN 0 ELSE 1 END)", "totalVisits")
                 .addSelect("SUM(CASE WHEN LOWER(a.Status) = LOWER(:completedStatus) THEN 1 ELSE 0 END)", "completedVisits")
+                .addSelect("CONVERT(varchar(10), MAX(CASE WHEN LOWER(a.Status) = LOWER(:completedStatus) THEN a.AppointmentDate END), 23)", "lastVisit")
                 .where("a.UserId IN (:...userIds)", { userIds });
 
             if (filters.organizationId) {
@@ -155,6 +158,7 @@ export class PatientRegistrationRepository {
                 const key = (row.userId || "").toUpperCase();
                 totalVisitsMap.set(key, parseInt(row.totalVisits, 10) || 0);
                 completedVisitsMap.set(key, parseInt(row.completedVisits, 10) || 0);
+                lastVisitMap.set(key, row.lastVisit || null);
             });
         }
 
@@ -237,6 +241,11 @@ export class PatientRegistrationRepository {
                 completedVisits: completedVisitsMap.get(userIdKey) || 0,
                 nextAppointment: nextAppointmentMap.get(userIdKey) || null,
                 createdAt: pr.CreatedAt,
+                // Only on patients of a "Dump Data" organization: pages shorten their long old history, and show the
+                // last visit itself instead of the day the patient was added
+                ...(pr.Organization?.OrganizationType === DUMP_DATA_ORGANIZATION_TYPE
+                    ? { dumpData: true, lastVisit: lastVisitMap.get(userIdKey) || null }
+                    : {}),
             };
         });
 

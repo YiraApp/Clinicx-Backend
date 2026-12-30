@@ -1,4 +1,5 @@
 import { patientMedicalRecordRepository } from "../../repositories/Appointments/patient-medical-record.repository.js";
+import { dumpDataDetailsService } from "./dump-data-details.service.js";
 import { PatientMedicalRecord } from "../../models/Appointments/patient-medical-record.model.js";
 
 export class PatientMedicalRecordService {
@@ -7,7 +8,8 @@ export class PatientMedicalRecordService {
     }
 
     async getPatientRecords(patientId: string, orgId?: number, hospitalId?: number, appointmentId?: number, doctorId?: string): Promise<PatientMedicalRecord[]> {
-        return await patientMedicalRecordRepository.findByPatient(patientId, orgId, hospitalId, appointmentId, doctorId);
+        const list = await patientMedicalRecordRepository.findByPatient(patientId, orgId, hospitalId, appointmentId, doctorId);
+        return await dumpDataDetailsService.withReferrals(list);
     }
 
     async getRecordById(id: string): Promise<PatientMedicalRecord | null> {

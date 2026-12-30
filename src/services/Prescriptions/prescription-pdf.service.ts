@@ -231,13 +231,17 @@ export class PrescriptionPdfService {
                 // A titled panel of label / value rows (the clinical note). It grows to fit, and its rows
                 // carry on to the next page under the repeated title when it doesn't fit.
                 type Row = { label: string; value: string };
-                const LABEL_WIDTH = 150;
-                const valueWidth = contentWidth - LABEL_WIDTH - 12;
+                const ROW_TEXT_WIDTH = contentWidth - 24;
+                const ROW_LABEL_GAP = 3;
+                const BAND_TOP = 3;
+                const BAND_PAD = 3.5;
                 const rowHeight = (row: Row) => {
-                    doc.font("Helvetica-Bold").fontSize(8);
-                    const labelHeight = doc.heightOfString(row.label, { width: LABEL_WIDTH - 20 });
+                    doc.font("Helvetica-Bold").fontSize(8.5);
+                    const labelHeight = doc.heightOfString(row.label.toUpperCase(), { width: ROW_TEXT_WIDTH });
                     doc.font("Helvetica").fontSize(8.5);
-                    return Math.ceil(Math.max(labelHeight, doc.heightOfString(row.value, { width: valueWidth })) + 11);
+                    const valueHeight = (row.value && row.value.trim()) ? doc.heightOfString(row.value, { width: ROW_TEXT_WIDTH }) : 0;
+                    const bandH = labelHeight + BAND_PAD * 2;
+                    return Math.ceil(BAND_TOP + bandH + (valueHeight ? ROW_LABEL_GAP + valueHeight : 0) + 6);
                 };
                 const panelTitle = (title: string, tag: string, continued: boolean) => {
                     doc.roundedRect(margin, cursorY, contentWidth, 20, 4).fill("#EEF2FF");
@@ -264,8 +268,16 @@ export class PrescriptionPdfService {
                         }
                         if (index % 2 === 1) doc.rect(margin, cursorY, contentWidth, height).fill("#F8FAFC");
                         doc.moveTo(margin, cursorY + height).lineTo(margin + contentWidth, cursorY + height).strokeColor("#E2E8F0").lineWidth(0.5).stroke();
-                        doc.font("Helvetica-Bold").fontSize(8).fillColor("#475569").text(row.label, margin + 12, cursorY + 6, { width: LABEL_WIDTH - 20 });
-                        doc.font("Helvetica").fontSize(8.5).fillColor("#0F172A").text(row.value, margin + LABEL_WIDTH, cursorY + 5.5, { width: valueWidth });
+                        const labelText = row.label.toUpperCase();
+                        doc.font("Helvetica-Bold").fontSize(8.5);
+                        const labelH = doc.heightOfString(labelText, { width: ROW_TEXT_WIDTH });
+                        const bandH = labelH + BAND_PAD * 2;
+                        doc.roundedRect(margin, cursorY + BAND_TOP, contentWidth, bandH, 3).fill("#EEF2FF");
+                        doc.rect(margin, cursorY + BAND_TOP, 2.5, bandH).fill("#1E3A8A");
+                        doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#1E3A8A").text(labelText, margin + 12, cursorY + BAND_TOP + BAND_PAD, { width: ROW_TEXT_WIDTH });
+                        if (row.value && row.value.trim()) {
+                            doc.font("Helvetica").fontSize(8.5).fillColor("#0F172A").text(row.value, margin + 12, cursorY + BAND_TOP + bandH + ROW_LABEL_GAP, { width: ROW_TEXT_WIDTH });
+                        }
                         cursorY += height;
                     });
                     cursorY += 12;

@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 import { dashboardService } from "../../services/Common/dashboard.service.js";
+import { dumpDataDetailsService } from "../../services/Appointments/dump-data-details.service.js";
+import { canManageHospital } from "../../utils/staff-access.js";
 import { ApiResponse } from "../../utils/response.utils.js";
 
 export class DashboardController {
@@ -46,6 +48,31 @@ export class DashboardController {
         } catch (error) {
             console.error("Error fetching frontdesk dashboard data:", error);
             res.status(500).json(ApiResponse.error(error instanceof Error ? error.message : "Failed to retrieve frontdesk dashboard data"));
+        }
+    }
+
+    /** Totals for a "Dump Data" hospital, for its own staff; null for every other hospital. */
+    async getDumpDataDashboard(req: Request, res: Response): Promise<void> {
+        try {
+            const hospId = parseInt(String(req.query.hospId ?? ""));
+            if (!hospId) {
+                res.status(400).json(ApiResponse.error("Hospital ID is required"));
+                return;
+            }
+            const orgId = await dumpDataDetailsService.dumpOrganizationOf(hospId);
+            if (!orgId) {
+                res.status(200).json(ApiResponse.success(null, "Not a Dump Data hospital"));
+                return;
+            }
+            const user = (req as any).user;
+            if (!(await canManageHospital(user?.tokenUserId || user?.userId, hospId))) {
+                res.status(403).json(ApiResponse.error("You don't have access to this hospital"));
+                return;
+            }
+            res.status(200).json(ApiResponse.success(await dumpDataDetailsService.dashboard(orgId, hospId), "Dump data dashboard retrieved successfully"));
+        } catch (error) {
+            console.error("Error fetching dump data dashboard:", error);
+            res.status(500).json(ApiResponse.error("Failed to retrieve the dump data dashboard"));
         }
     }
 

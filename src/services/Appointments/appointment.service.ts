@@ -1097,20 +1097,23 @@ export class AppointmentService {
     async getAppointments(filters: { orgId?: number, hospitalId?: number, userId?: string, doctorId?: string, date?: string, status?: string, startDate?: string, endDate?: string, page?: number, pageSize?: number }) {
         const { data: appointments, total } = await appointmentRepository.getAppointments(filters);
         const enriched = await this.attachMedicalAndInsurance(appointments);
+        // The summary cards describe the whole selected range, not just the current page, so the status
+        // breakdown is counted across every matching appointment (same filters, no pagination).
+        const statusRows = await appointmentRepository.getStatusSummary(filters);
         const summary = {
-            totalAppointments: appointments.length,
+            totalAppointments: total,
             totalScheduled: 0,
             totalConfirmed: 0,
             totalPaymentPending: 0,
             totalCompleted: 0
         };
-        for (const apt of appointments) {
-            const s = apt.Status?.toLowerCase() || "";
-            if (s === "scheduled") summary.totalScheduled++;
-            else if (s === "confirmed") summary.totalConfirmed++;
+        for (const row of statusRows) {
+            const s = (row.status || "").toLowerCase();
+            if (s === "scheduled") summary.totalScheduled += row.count;
+            else if (s === "confirmed") summary.totalConfirmed += row.count;
             // "PendingPayment" is what the patient portal (and older app builds) save
-            else if (s === "paymentpending" || s === "pendingpayment") summary.totalPaymentPending++;
-            else if (s === "completed") summary.totalCompleted++;
+            else if (s === "paymentpending" || s === "pendingpayment") summary.totalPaymentPending += row.count;
+            else if (s === "completed") summary.totalCompleted += row.count;
         }
         return { data: enriched, summary, total, page: filters.page || 1, pageSize: filters.pageSize || 50 };
     }

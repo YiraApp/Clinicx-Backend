@@ -1,5 +1,6 @@
 import { patientPrescriptionRepository } from "../../repositories/Appointments/patient-prescription.repository.js";
 import { PatientPrescription } from "../../models/Appointments/patient-prescription.model.js";
+import { dumpDataDetailsService } from "./dump-data-details.service.js";
 import { prescriptionRevisionService, type PrescriptionEditor, type PrescriptionRevisionInfo } from "../Prescriptions/prescription-revision.service.js";
 
 export class PatientPrescriptionService {
@@ -10,6 +11,7 @@ export class PatientPrescriptionService {
     /** Each prescription carries `revision`: its latest "Reviewed and Revised" details, or null. */
     async getPatientPrescriptions(patientId: string, orgId?: number, hospitalId?: number, appointmentId?: string, doctorId?: string): Promise<PatientPrescription[]> {
         const list = await patientPrescriptionRepository.findByPatient(patientId, orgId, hospitalId, appointmentId, doctorId);
+        await dumpDataDetailsService.withDrugGroups(list);
         return await prescriptionRevisionService.withRevisions(list);
     }
 

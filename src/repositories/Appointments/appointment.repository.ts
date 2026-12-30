@@ -106,6 +106,16 @@ export class AppointmentRepository {
         return { data, total };
     }
 
+    /** Status breakdown over the whole filtered set (ignores pagination), for the list summary cards. */
+    async getStatusSummary(filters: { orgId?: number, hospitalId?: number, userId?: string, doctorId?: string, date?: string, status?: string, startDate?: string, endDate?: string }): Promise<{ status: string, count: number }[]> {
+        const rows = await this.filteredAppointments(filters)
+            .select("appointment.Status", "status")
+            .addSelect("COUNT(*)", "count")
+            .groupBy("appointment.Status")
+            .getRawMany();
+        return rows.map((r: any) => ({ status: String(r.status ?? ""), count: Number(r.count) }));
+    }
+
     /** Appointments matching the list filters, with no joins. */
     private filteredAppointments(filters: { orgId?: number, hospitalId?: number, userId?: string, doctorId?: string, date?: string, status?: string, startDate?: string, endDate?: string }) {
         const queryBuilder = this.repo.createQueryBuilder("appointment");
