@@ -306,7 +306,8 @@ export class UserService implements IUserService {
         if (data.Email !== undefined) {
             user.Email = data.Email && data.Email.trim() !== "" ? data.Email.trim() : null;
         }
-        user.CountryCode = data.CountryCode ?? "91";
+        // A form that leaves the country out must not turn a +1 number into +91
+        user.CountryCode = data.CountryCode || user.CountryCode || "91";
         user.Gender = data.Gender ?? null;
         user.DateOfBirth = data.DateOfBirth ?? null;
         user.BloodGroup = data.BloodGroup ?? null;

@@ -348,6 +348,7 @@ export class HealthcareProviderService {
                 LastName: data.lastName,
                 Email: data.email,
                 PhoneNumber: data.phoneNumber,
+                CountryCode: data.countryCode,
                 Gender: data.gender,
                 DateOfBirth: data.dateOfBirth && data.dateOfBirth !== "" ? data.dateOfBirth : null,
                 PermanentAddress: data.permanentAddress,

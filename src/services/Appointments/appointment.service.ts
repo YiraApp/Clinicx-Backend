@@ -13,13 +13,15 @@ import { appointmentBillRepository } from "../../repositories/Payments/appointme
 import { defaultOrganizationRepository } from "../../repositories/Organizations/default-organization.repository.js";
 import { zoomService } from "../Common/zoom.service.js";
 import { mailService } from "../Mail/mail.service.js";
-import { toInternationalPhone } from "../../utils/phone-number.js";
+import { isOnNumber, parsePhoneQuery, toInternationalPhone } from "../../utils/phone-number.js";
 
 export class AppointmentService {
     async bookAppointmentFromPulse(data: {
         token?: string;
         patientName?: string;
         patientPhone?: string;
+        /** Country calling code of patientPhone ("1", "91"). Not sent by Pulse or older pages: India, as before. */
+        countryCode?: string;
         patientEmail?: string;
         gender?: string;
         dob?: string;
@@ -44,9 +46,10 @@ export class AppointmentService {
     }) {
         // 1. Mandatory Mobile Number check
         const rawPhone = data.patientPhone || "";
-        const cleanPhone = rawPhone.replace(/[^\d]/g, "");
+        const phoneQuery = data.countryCode ? parsePhoneQuery(rawPhone, data.countryCode) : null;
+        const cleanPhone = phoneQuery?.national ?? rawPhone.replace(/[^\d]/g, "");
 
-        if (!cleanPhone || cleanPhone.length < 10) {
+        if (data.countryCode ? !phoneQuery : cleanPhone.length < 10) {
             throw new Error("Patient mobile number is required to allocate or register the patient.");
         }
 
@@ -104,7 +107,7 @@ export class AppointmentService {
         }
 
         // 2. Fetch all users registered under this phone number (Primary + Family Dependents)
-        const existingFamilyUsers = await userRepo.createQueryBuilder("u")
+        const usersOnNumber = await userRepo.createQueryBuilder("u")
             .where("u.IsDeleted = 0")
             .andWhere("(u.PhoneNumber = :phone OR u.PhoneNumber LIKE :last10)", {
                 phone: cleanPhone,
@@ -113,6 +116,8 @@ export class AppointmentService {
             .orderBy("u.IsPrimary", "DESC")
             .addOrderBy("u.CreatedAt", "ASC")
             .getMany();
+        // The same 10 digits in another country are someone else's number
+        const existingFamilyUsers = phoneQuery ? usersOnNumber.filter(u => isOnNumber(u, phoneQuery)) : usersOnNumber;
 
         let targetUser: InstanceType<typeof User> | null = null;
         let isNewRegistration = false;
@@ -130,6 +135,7 @@ export class AppointmentService {
             targetUser.LastName = nameParts.slice(1).join(" ") || "";
             targetUser.Email = cleanEmail;
             targetUser.PhoneNumber = cleanPhone;
+            targetUser.CountryCode = phoneQuery?.code ?? "91";
             targetUser.Gender = data.gender || null;
             targetUser.DateOfBirth = data.dob || null;
             targetUser.Status = true;
@@ -198,6 +204,7 @@ export class AppointmentService {
                     targetUser.LastName = nameParts.slice(1).join(" ") || "";
                     targetUser.Email = cleanEmail;
                     targetUser.PhoneNumber = cleanPhone;
+                    targetUser.CountryCode = phoneQuery?.code ?? (primaryUser.CountryCode || "91");
                     targetUser.Gender = data.gender || null;
                     targetUser.DateOfBirth = data.dob || null;
                     targetUser.Status = true;
@@ -205,6 +212,12 @@ export class AppointmentService {
                     await userRepo.save(targetUser);
                 }
             }
+        }
+
+        // Accounts made here before never saved their country, so their messages went out as +91
+        if (targetUser && phoneQuery && !targetUser.CountryCode && isOnNumber(targetUser, phoneQuery)) {
+            targetUser.CountryCode = phoneQuery.code;
+            await userRepo.update(targetUser.Id, { CountryCode: phoneQuery.code });
         }
 
         // Update name/email if user exists and has placeholder info
